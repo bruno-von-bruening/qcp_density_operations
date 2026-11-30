@@ -2,6 +2,7 @@ from . import *
 
 from qcp_objects.objects.grids import interaction_map
 from qcp_density_operations.density_eval.density_eval import load_one, make_integration_grid, evaluate_density
+from qcp_density_operations.util.fchk_wrapper import hacked_fchk_file
 
 from qcp_global_utils.environment.file_handling import temporary_file
 from qcp_global_utils.information.tracker import Tracker
@@ -62,8 +63,11 @@ def calc_esp(
 
     results={'files':{'esp-maps':{}}}
     # Load fchk file
-    tmp_file=temporary_file(fchk_file,copy=True)
-    mol_data = load_one(tmp_file.file)
+    # tmp_file=temporary_file(fchk_file,copy=True)
+
+    fchk=hacked_fchk_file(fchk_file)
+
+    mol_data = load_one(fchk.hacked_file)
     tracker.add_time_point('Loaded FCHK Data')
     try:
 
@@ -87,6 +91,7 @@ def calc_esp(
 
         tracker.add_time_point('Density Evaluation')
         tracker.add_period(print=True)
+
         
         for i,inp in enumerate(input):
             tmp_inp=temporary_file(inp, copy=True)
@@ -184,10 +189,11 @@ def calc_esp(
         with open('results.yaml','w') as wr:        
             results.update({'timings':tracker.timings_dic(),'info':tracker.info_dic()})
             yaml.dump(results, wr)
-        tmp_file.remove_tmp(verbose=True)
         return esp
     except Exception as ex:
         #if os.path.isfile(tmp_file.temporary):
-        tmp_file.remove_tmp(verbose=True)
+        # tmp_file.remove_tmp(verbose=True)
         raise Exception(ex) from ex
+    finally:
+        fchk.clean()
 

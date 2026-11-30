@@ -225,11 +225,13 @@ def IsoDensSurf(
 
     # Molecule data
     #fchk_file=m_util.process_file(fchk_file) # in case symlink etc.
-    from qcp_density_operations.util.environment import temporary_file
-    tmp_fchk=temporary_file(fchk_file, copy=True)
+    # from qcp_density_operations.util.environment import temporary_file
+    # tmp_fchk=temporary_file(fchk_file, copy=True)
+    from qcp_density_operations.util.fchk_wrapper import hacked_fchk_file
+    fchk=hacked_fchk_file(fchk_file)
 
     try:
-        mol_data = load_one(tmp_fchk.file)
+        mol_data = load_one(fchk.hacked_file)
         coordinates = mol_data.atcoords
         atnums = mol_data.atnums
 
@@ -297,7 +299,7 @@ def IsoDensSurf(
                     results=drop_data(results, output_name, mol_data, real_verts_coor, faces, grid_dens, isod, fchk_file)
         with open('results.json','w') as wr:        
             json.dump(results, wr)
-        tmp_fchk.remove_tmp()
+        #tmp_fchk.remove_tmp()
         print(f"Took {time.time()-start} seconds")
 
         return real_verts_coor, faces
@@ -305,6 +307,8 @@ def IsoDensSurf(
         print(f"Catched extension, deleting temporary_file")
         # tmp_fchk.remove_tmp()
         raise Exception(f"Error: {ex}")
+    finally:
+        fchk.clean()
 
 
 
