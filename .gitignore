@@ -9,6 +9,8 @@ add_to_shell_init.txt
 **.out
 results.yaml
 
+# Auto-generated!
+**/_version.py
 
 install/condaenv.* # Think this is not needed since it comes from current conda env install
 
