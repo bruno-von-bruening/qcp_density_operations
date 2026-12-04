@@ -9,6 +9,7 @@ import yaml
 from qcp_global_utils.convenience.chdir import chdir
 from qcp_global_utils.parser.parser import is_placeholder
 
+from qcp_density_operations import __version__
 from qcp_density_operations.controller.base_controller import density_eval_controller
 from qcp_density_operations.eval_KLD import cli as kld
 
@@ -25,6 +26,7 @@ def _normalize_option(arg):
 
 def common_options():
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, argument_default=argparse.SUPPRESS)
+    parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("-c", "--config", type=Path, help="YAML configuration file")
     parser.add_argument("--exe", "--exc", "--execute", dest="execute", action="store_true", help="Execute this job once")
     return parser
