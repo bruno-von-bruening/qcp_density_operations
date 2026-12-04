@@ -1,0 +1,51 @@
+from pathlib import Path
+from shutil import copyfile
+from tempfile import TemporaryDirectory
+from typing import List, Union
+
+from iodata import IOData, load_one
+
+from qcp_density_operations import pdtc_file, validate_call
+from qcp_density_operations.density_eval.density_eval import evaluate_density, make_integration_grid
+from qcp_density_operations.objects.integration_grid import integration_grid
+from qcp_density_operations.util.fchk_wrapper import hacked_fchk_file
+
+
+@validate_call
+def _load_molecule(filename: pdtc_file) -> IOData:
+    source = Path(filename)
+    if source.suffix.lower() != ".fchk":
+        return load_one(filename)
+
+    # The FCHK wrapper creates its working file beside its input.
+    with TemporaryDirectory() as directory:
+        staged = Path(directory) / source.name
+        copyfile(source, staged)
+        fchk = hacked_fchk_file(str(staged))
+        try:
+            return load_one(fchk.hacked_file)
+        finally:
+            fchk.clean()
+
+
+class DensityOnGrid(integration_grid):
+    """Reference density values sampled at the corresponding grid points."""
+
+    values: List[float]
+
+    def get_integration_grid(self) -> integration_grid:
+        """Return the Cartesian points and their quadrature weights."""
+        return integration_grid(grid_points=self.grid_points, weights=self.weights)
+
+
+class density_grid(DensityOnGrid):
+    """Build and sample a molecular integration grid from IOData or a file."""
+
+    def __init__(self, mol_data: Union[IOData, pdtc_file]):
+        if not isinstance(mol_data, IOData):
+            mol_data = _load_molecule(mol_data)
+
+        points, weights = make_integration_grid(mol_data)
+        values = evaluate_density(mol_data, points)
+        super().__init__(grid_points=points, weights=weights, values=values)
+        self.check()

@@ -1,7 +1,6 @@
 [project]
 name = "qcp_density_operations"
 dynamic=['version']
-# version = "0.1.0"
 description = ''
 readme = "README.md"
 requires-python = ">=3.8"
@@ -14,7 +13,9 @@ classifiers = [
 script-files = [
    "bin/calc_IsoDensSurf.py",
    "bin/calc_esp.py",
+   "bin/qcp_dens_exe.py",
    'bin/calc_mul_esp.py',
+   'bin/qcp_dens_exe.py',
    'bin/qcp_export_envo.py' ,
 ]
 

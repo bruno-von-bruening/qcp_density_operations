@@ -1,0 +1,160 @@
+import runpy
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from qcp_density_operations.eval_KLD.KLD_controller import KLD_controller
+from qcp_density_operations.eval_KLD.eval_KLD import KLDResult
+
+
+FIXTURES = Path(__file__).resolve().parent
+SCRIPT = FIXTURES.parents[1] / "bin" / "qcp_dens_exe.py"
+WFN = FIXTURES / "SP_PBE0_aug-cc-pvtz_h2o.fchk"
+PART = FIXTURES / "solution.json"
+
+
+def run_cli(cwd, *args, check=True):
+    return subprocess.run(
+        [sys.executable, SCRIPT, *args], cwd=cwd, text=True, capture_output=True, check=check
+    )
+
+
+def test_exc_configures_and_executes_water_job(tmp_path):
+    run_cli(tmp_path, "kld", "--WFN", WFN, f"--Part={PART}", "--EXC")
+
+    settings = yaml.safe_load((tmp_path / "KLD.yaml").read_text())
+    assert settings["job"] == "KLD"
+    assert (tmp_path / settings["wave_function"]).resolve() == WFN
+    assert (tmp_path / settings["stockholder_weights"]).resolve() == PART
+    assert settings["execute"] is False
+    data = yaml.safe_load((tmp_path / settings["output_file"]).read_text())
+    result = KLDResult.model_validate(data)
+    assert result.kld_global == pytest.approx(0.0375433646111711, rel=1e-7)
+
+
+def test_configure_then_execute_from_yaml(tmp_path):
+    config_dir = tmp_path / "job"
+    config_dir.mkdir()
+    config = config_dir / "water.yaml"
+    run_cli(tmp_path, "Kld", "--wfn", WFN, "--part", PART, "--config", config)
+    assert list(config_dir.iterdir()) == [config]
+
+    settings = yaml.safe_load(config.read_text())
+    settings.update(
+        job="kLd", execute=True, radial_points=35, radial_scale=1.5,
+        angular_preset="coarse", output_file="water-result.yaml",
+    )
+    config.write_text(yaml.safe_dump(settings))
+    run_cli(tmp_path, "-c", config)
+
+    result = KLDResult.model_validate(yaml.safe_load((config_dir / "water-result.yaml").read_text()))
+    assert result.kld_global == pytest.approx(0.03751282149181957, rel=1e-7)
+
+
+def test_no_arguments_lists_job_keywords(tmp_path):
+    result = run_cli(tmp_path)
+    assert "Available job keywords" in result.stdout
+    assert "KLD" in result.stdout
+    assert "Kullback-Leibler divergence" in result.stdout
+    job_help = run_cli(tmp_path, "KLD", "--help")
+    assert "--wfn <fchk_file>" in job_help.stdout
+    assert "--part <stockholder_weight_file>" in job_help.stdout
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("relative_path", ["KLD.yaml", "jobs/draft job.yaml", "../draft job.yaml"])
+def test_par_returns_controller_and_main_writes_template(tmp_path, capsys, monkeypatch, relative_path):
+    cli = runpy.run_path(str(SCRIPT))
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    path = (work / relative_path).resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conf = cli["par"](["KLD", "-c", str(path)])
+    assert isinstance(conf, KLD_controller)
+    assert Path(conf.file_path) == path
+    assert not path.exists()
+
+    cli["main"](conf)
+    assert yaml.safe_load(path.read_text()) == KLD_controller.example()
+    output = capsys.readouterr().out.splitlines()
+    assert f"Wrote configuration to {relative_path}" in output
+    assert f"To execute this job, run qcp_dens_exe.py -c {shlex.quote(relative_path)} --exe" in output
+
+
+def test_main_loads_partial_yaml_using_controller_defaults(tmp_path, monkeypatch):
+    cli = runpy.run_path(str(SCRIPT))
+    monkeypatch.setattr(KLD_controller, "__default_values__", {"radial_points": 35, "radial_scale": 1.5})
+    path = tmp_path / "job.yaml"
+    path.write_text(yaml.safe_dump({"wave_function": str(WFN), "radial_scale": 2.0}))
+
+    config = cli["par"](["-c", str(path)])
+    assert config == path
+    cli["main"](config)
+    settings = yaml.safe_load(path.read_text())
+    assert settings == KLD_controller.default_kwargs(wave_function=str(WFN), radial_scale=2.0)
+    assert settings["radial_points"] == 35
+    assert settings["stockholder_weights"] == "<stockholder_weight_file>"
+
+
+def test_main_selects_controller_from_yaml_job(tmp_path):
+    cli = runpy.run_path(str(SCRIPT))
+    path = tmp_path / "job.yaml"
+    path.write_text("job: unsupported\n")
+    with pytest.raises(ValueError, match="Unknown job 'unsupported'"):
+        cli["main"](str(path))
+    assert path.read_text() == "job: unsupported\n"
+
+
+def test_template_can_be_read_and_filled_incrementally(tmp_path):
+    config = tmp_path / "KLD.yaml"
+    run_cli(tmp_path, "KLD")
+    settings = yaml.safe_load(config.read_text())
+    assert settings == KLD_controller.example()
+    assert settings["wave_function"] == "<fchk_file>"
+    assert settings["stockholder_weights"] == "<stockholder_weight_file>"
+
+    failed = run_cli(tmp_path, "--config", config, "--exe", check=False)
+    assert failed.returncode == 2
+    assert "Provide wave_function, stockholder_weights" in failed.stderr
+    assert not (tmp_path / settings["output_file"]).exists()
+
+    run_cli(tmp_path, "kld", "--wfn", WFN)
+    settings = yaml.safe_load(config.read_text())
+    assert (tmp_path / settings["wave_function"]).resolve() == WFN
+    assert settings["stockholder_weights"] == "<stockholder_weight_file>"
+    run_cli(tmp_path, "KLD", "--part", PART)
+    saved = config.read_text()
+    assert (tmp_path / yaml.safe_load(saved)["stockholder_weights"]).resolve() == PART
+    run_cli(tmp_path, "--config", config)
+    assert config.read_text() == saved
+    assert not (tmp_path / settings["output_file"]).exists()
+
+
+def test_explicit_placeholder_is_preserved_in_another_directory(tmp_path):
+    job_dir = tmp_path / "jobs"
+    job_dir.mkdir()
+    config = job_dir / "draft.yaml"
+    run_cli(tmp_path, "KLD", "-c", config, "--part", "<placeholder>")
+    settings = yaml.safe_load(config.read_text())
+    assert settings == KLD_controller.example(stockholder_weights="<placeholder>")
+    run_cli(tmp_path, "-c", config)
+    assert list(job_dir.iterdir()) == [config]
+
+    settings["execute"] = True
+    config.write_text(yaml.safe_dump(settings))
+    failed = run_cli(tmp_path, "-c", config, check=False)
+    assert failed.returncode == 2
+    assert "Provide wave_function, stockholder_weights" in failed.stderr
+    assert list(job_dir.iterdir()) == [config]
+
+
+@pytest.mark.parametrize("args", [["unknown-job"], ["-c", "missing.yaml"], ["KLD", "--wfn", "missing.fchk"]])
+def test_rejects_unknown_job_or_missing_files(tmp_path, args):
+    result = run_cli(tmp_path, *args, check=False)
+    assert result.returncode == 2
+    assert not list(tmp_path.iterdir())

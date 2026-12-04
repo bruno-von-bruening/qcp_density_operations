@@ -1,0 +1,1 @@
+To compure global I need density and proatoms

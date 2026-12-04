@@ -7,6 +7,32 @@ Operations based on density evaluations.
 
 Using the qc-grid[^1] and qc-basis[^2] packages for density evaluations.
 
+## KLD jobs
+
+This command writes the wave function, stockholder solution, and grid settings to `KLD.yaml`.
+
+```bash
+qcp_dens_exe.py KLD --wfn water.fchk --part solution.json
+```
+
+Running `qcp_dens_exe.py kld` on its own writes the controller defaults to
+`KLD.yaml`. You can inspect them with `KLD_controller.default_kwargs()`.
+The `wave_function` placeholder is `<fchk_file>` for a Gaussian formatted checkpoint.
+The `stockholder_weights` placeholder is `<stockholder_weight_file>` for the
+stockholder solution JSON. Quote placeholders passed on the command line, as in
+`--wfn '<fchk_file>'`. Fill in both file paths before executing.
+Job keywords and command-line options accept either case.
+
+Use `-c` or `--config` to load the saved job directly. Add `--exc` to run it.
+
+```bash
+qcp_dens_exe.py -c KLD.yaml --exc
+```
+
+`--exc` runs the job once. Set `execute: true` in the YAML to run it whenever the
+configuration is loaded. You can also add `--exc` to the first command to create
+and run the job together. Relative paths in the YAML resolve from its directory,
+including the default result file `RESULTS_KLD.yaml`.
 
 
 # Installations
