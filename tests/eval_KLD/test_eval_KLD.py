@@ -10,7 +10,14 @@ from qcp_objects.objects.basis import radial_atomic_basis
 from qcp_objects.objects.isa import Stockholder_Partitioning
 
 from qcp_density_operations.eval_KLD.KLD_controller import KLD_controller
-from qcp_density_operations.eval_KLD.eval_KLD import DensityOnGrid, eval_KLD
+from qcp_density_operations.eval_KLD.eval_KLD import DensityOnGrid, KLDResult, eval_KLD
+
+
+@pytest.mark.parametrize("seconds", [float("nan"), float("inf"), float("-inf")])
+def test_kld_result_rejects_nonfinite_stage_timings(seconds):
+    with pytest.raises(ValidationError) as error:
+        KLDResult(kld_global=0, kld_locals=[], kld_anisotropic=[], timings={"total": seconds})
+    assert error.value.errors()[0]["loc"] == ("timings", "total")
 
 
 @pytest.fixture

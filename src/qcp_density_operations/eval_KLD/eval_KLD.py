@@ -10,7 +10,7 @@ import yaml
 from grid.atomgrid import AtomGrid
 from grid.basegrid import Grid
 from grid.molgrid import MolGrid
-from pydantic import Field
+from pydantic import Field, FiniteFloat
 from qcp_global_utils.information.tracker import Tracker
 from qcp_objects.objects.isa import Stockholder_Partitioning
 
@@ -25,7 +25,7 @@ class KLDResult(myBM):
     kld_global: float
     kld_locals: list[float]
     kld_anisotropic: list[float]
-    timings: dict[str, float] = Field(default_factory=dict, description="Elapsed seconds by stage")
+    timings: dict[str, FiniteFloat] = Field(default_factory=dict, description="Elapsed seconds by stage")
 
     def drop_to_file(self, filename: str | Path = "RESULTS_KLD.yaml") -> None:
         """Write the result model as YAML."""
