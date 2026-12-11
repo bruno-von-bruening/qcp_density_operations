@@ -10,14 +10,7 @@ classifiers = [
 ]
 
 [tool.setuptools]
-script-files = [
-   "bin/calc_IsoDensSurf.py",
-   "bin/calc_esp.py",
-   "bin/qcp_dens_exe.py",
-   'bin/calc_mul_esp.py',
-   'bin/qcp_dens_exe.py',
-   'bin/qcp_export_envo.py' ,
-]
+script-files = ["bin/qcp_dens_exe.py"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

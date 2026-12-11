@@ -7,6 +7,18 @@ Operations based on density evaluations.
 
 Using the qc-grid[^1] and qc-basis[^2] packages for density evaluations.
 
+## Command line
+
+Run `qcp_dens_exe.py --help` for the command list or `qcp_dens_exe.py ISODENS --help`
+for the surface options. These four commands execute immediately.
+
+```bash
+qcp_dens_exe.py ISODENS water.fchk --iso_dens 0.001 --grid_spacing 0.2 -o surface.json
+qcp_dens_exe.py ESP --dens water.fchk --surf surface.json -o esp.json
+qcp_dens_exe.py MUL_ESP --mom water.mom --grid surface.json -o multipole-map.json
+qcp_dens_exe.py EXPORT_ENVO -f environment.yml
+```
+
 ## KLD jobs
 
 This command writes the wave function, stockholder solution, and grid settings to `KLD.yaml`.

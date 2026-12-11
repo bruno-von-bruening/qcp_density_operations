@@ -9,7 +9,7 @@ import yaml
 from qcp_global_utils.convenience.chdir import chdir
 from qcp_global_utils.parser.parser import is_placeholder
 
-from qcp_density_operations import __version__
+from qcp_density_operations.cli_commands import COMMANDS, add_version_option
 from qcp_density_operations.controller.base_controller import density_eval_controller
 from qcp_density_operations.eval_KLD import cli as kld
 
@@ -26,7 +26,7 @@ def _normalize_option(arg):
 
 def common_options():
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, argument_default=argparse.SUPPRESS)
-    parser.add_argument("--version", action="version", version=__version__)
+    add_version_option(parser)
     parser.add_argument("-c", "--config", type=Path, help="YAML configuration file")
     parser.add_argument("--exe", "--exc", "--execute", dest="execute", action="store_true", help="Execute this job once")
     return parser
@@ -42,7 +42,10 @@ def par(argv=None) -> density_eval_controller | Path:
     keyword = remaining.pop(0).upper() if remaining and not remaining[0].startswith("-") else None
 
     if keyword is None and path is None:
-        descriptions = "\n".join(f"  {name:<12} {job.DESCRIPTION}" for name, job in JOBS.items())
+        descriptions = "\n".join([
+            *(f"  {name:<12} {command.__doc__}" for name, command in COMMANDS.items()),
+            *(f"  {name:<12} {job.DESCRIPTION}" for name, job in JOBS.items()),
+        ])
         parser = argparse.ArgumentParser(
             parents=[common], usage="%(prog)s JOB [options] | %(prog)s -c FILE [options]",
             formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -90,8 +93,9 @@ def load_controller(path, *, keyword=None, arguments=(), execute=False):
     saved = None
     if keyword is None:
         saved = read_config(path)
-        keyword = str(saved.get("job", "KLD")).upper()  # Legacy KLD files omit the keyword.
+        keyword = str(saved.get("job", "KLD"))  # Legacy KLD files omit the keyword.
     job = job_definition(keyword)
+    keyword = keyword.upper()
     overrides = parse_job_options(keyword, job, arguments, path.parent) if arguments else {}
     if saved is None:
         saved = read_config(path) if path.exists() else {}
@@ -126,9 +130,17 @@ def main(config: density_eval_controller | str | Path):
             print(f"To execute this job, run qcp_dens_exe.py -c {shlex.quote(display_path)} --exe")
 
 
+def run(argv):
+    """Dispatch a leading command keyword, or load a configured job."""
+    if argv and argv[0].upper() in COMMANDS:
+        COMMANDS[argv[0].upper()]([_normalize_option(arg) for arg in argv[1:]])
+    else:
+        main(par(argv))
+
+
 if __name__ == "__main__":
     try:
-        main(par())
+        run(sys.argv[1:])
     except (OSError, ValueError, yaml.YAMLError) as error:
         print(f"{Path(sys.argv[0]).name}: error: {error}", file=sys.stderr)
         sys.exit(2)

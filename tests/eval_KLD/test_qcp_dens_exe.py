@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from qcp_density_operations import __version__
 from qcp_density_operations.eval_KLD.KLD_controller import KLD_controller
 from qcp_density_operations.eval_KLD.eval_KLD import KLDResult
 
@@ -157,4 +158,21 @@ def test_explicit_placeholder_is_preserved_in_another_directory(tmp_path):
 def test_rejects_unknown_job_or_missing_files(tmp_path, args):
     result = run_cli(tmp_path, *args, check=False)
     assert result.returncode == 2
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("keyword", [[], ["KLD"], ["isodens"], ["ESP"], ["mul_esp"], ["export_envo"]])
+def test_version_reports_package_and_version(tmp_path, keyword):
+    result = run_cli(tmp_path, *keyword, "--version")
+    assert result.stdout.strip() == f"qcp_density_operations {__version__}"
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("keyword, option", [
+    ("ISODENS", "--iso_dens"), ("ESP", "--surf"),
+    ("MUL_ESP", "--mom"), ("EXPORT_ENVO", "--env-file"),
+])
+def test_central_commands_are_listed_and_have_help(tmp_path, keyword, option):
+    assert keyword in run_cli(tmp_path, "--help").stdout
+    assert option in run_cli(tmp_path, keyword.lower(), "--help").stdout
     assert not list(tmp_path.iterdir())
