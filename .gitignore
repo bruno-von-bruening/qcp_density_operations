@@ -12,6 +12,14 @@ results.yaml
 # Auto-generated!
 **/_version.py
 
-install/condaenv.* # Think this is not needed since it comes from current conda env install
+# Temporary Conda installation files and environment export outputs
+/install/condaenv.*
+/install/package_versions.yaml
+/install/test_qcp_dens_env.yml
+/package_versions.yaml
+/test_qcp_dens_env.yml
+
+# Local timing report
+/timer.dat
 
 sandbox/

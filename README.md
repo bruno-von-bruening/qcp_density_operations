@@ -1,7 +1,12 @@
 # density_operations
 Operations based on density evaluations. 
 
-* Compute iso-density surfaces
+* Compute iso-density surfaces.
+  `IsoDensSurf` evaluates the electron density on a regular 3D grid using the
+  orbital basis and SCF density matrix from a formatted checkpoint (`.fchk`) file.
+  It then uses `skimage.measure.marching_cubes` to interpolate where the density
+  crosses the chosen threshold (default 0.001 electrons/bohr³) and returns the
+  surface as vertices and triangular faces.
 * Evaluates ESP for a given surface
 * Evaluate multipolar ESP for a given surface.
 
@@ -16,7 +21,7 @@ for the surface options. These four commands execute immediately.
 qcp_dens_exe.py ISODENS water.fchk --iso_dens 0.001 --grid_spacing 0.2 -o surface.json
 qcp_dens_exe.py ESP --dens water.fchk --surf surface.json -o esp.json
 qcp_dens_exe.py MUL_ESP --mom water.mom --grid surface.json -o multipole-map.json
-qcp_dens_exe.py EXPORT_ENVO -f environment.yml
+qcp_dens_exe.py EXPORT_ENVO --in-place -f install/qcp_dens_env.yml
 ```
 
 ## KLD jobs
@@ -50,13 +55,29 @@ including the default result file `RESULTS_KLD.yaml`.
 # Installations
 
 ```bash
-conda env create -f qcp_dens_env.yml
-pip install . 
+conda env create -f install/qcp_dens_env.yml
+conda activate qcp_dens
 ```
 
-This should automatically install the fortran library (altough this currently only works on linux).
-For windows and macos users I might have to find a solution ther.
-Manually this would be compiled through:
+Run the create command from the repository root. The recipe installs this checkout
+and fetches the pinned QCP dependencies using GitHub SSH access. The build uses
+`gfortran` to compile the ESP library.
+
+Refresh the dependency pins from the active environment and review the change with
+
+```bash
+qcp_dens_exe.py EXPORT_ENVO --in-place -f install/qcp_dens_env.yml
+git diff -- install/qcp_dens_env.yml
+```
+
+Run the copy export from `install/` to keep the generated recipe alongside the
+source recipe, where its relative checkout path resolves correctly.
+
+```bash
+(cd install && qcp_dens_exe.py EXPORT_ENVO -f qcp_dens_env.yml)
+```
+
+The Fortran build currently targets Linux. To compile the library manually, run
 ```bash
 cd lib/
 bash compile.sh
