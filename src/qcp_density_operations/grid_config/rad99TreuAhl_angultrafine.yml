@@ -1,0 +1,8 @@
+grid:
+  radial:
+    scheme: treutler-ahlrichs
+    points: 99
+    scale: 1.25
+  angular:
+    scheme: pruned
+    preset: ultrafine

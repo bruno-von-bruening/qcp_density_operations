@@ -1,0 +1,7 @@
+grid:
+  radial:
+    scheme: becke
+    points: 2
+  angular:
+    scheme: fixed
+    points: 2030

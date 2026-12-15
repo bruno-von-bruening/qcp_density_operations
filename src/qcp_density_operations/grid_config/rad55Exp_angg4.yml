@@ -1,0 +1,7 @@
+grid:
+  radial:
+    scheme: exponential
+    points: 55
+  angular:
+    scheme: pruned
+    preset: g4

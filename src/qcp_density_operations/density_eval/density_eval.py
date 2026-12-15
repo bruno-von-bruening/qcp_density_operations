@@ -4,9 +4,7 @@ from gbasis.wrappers import from_iodata
 from gbasis.evals.density import evaluate_density as gbasis_eval_dens
 
 from grid.molgrid import MolGrid
-from grid.becke import BeckeWeights
-from grid.onedgrid import GaussLegendre
-from grid.rtransform import BeckeRTransform
+from qcp_density_operations.grid_settings import MolecularGridSettings
 from qcp_global_utils.environment.file_handling import pdtc_file
 
 from . import *
@@ -25,16 +23,21 @@ def evaluate_density(mol_data: pdtc_file|IOData, grid):
     return rho #points_mesh, rho_mesh
 
 def make_molecular_grid(
-    mol_data, *, radial_points=400, radial_scale=1.0, angular_preset="insane", store=False
+    mol_data, *, radial_points=400, radial_scale=1.0, angular_preset="insane",
+    angular_points=None, angular_pruning=True, radial_scheme="becke", store=False
 ) -> MolGrid:
-    """Build a Becke-weighted molecular grid using qc-grid's angular pruning tables."""
-    oned_grid = GaussLegendre(npoints=radial_points)
-    radial_grid = BeckeRTransform(0.0, R=radial_scale).transform_1d_grid(oned_grid)
-
-    return MolGrid.from_preset(
-        mol_data.atnums, mol_data.atcoords, rgrid=radial_grid,
-        preset=angular_preset, aim_weights=BeckeWeights(), store=store,
-    )
+    """Build atom-centered quadratures and combine them with Becke partition weights."""
+    radial = dict(scheme=radial_scheme, points=radial_points, scale=radial_scale)
+    if radial_scheme == "becke":
+        radial.update(rmin=0.0, quadrature="gauss-legendre")
+    if angular_pruning:
+        angular = dict(scheme="pruned", preset=angular_preset, max_points=angular_points)
+    else:
+        if angular_points is None:
+            raise ValueError("An unpruned grid requires angular_points")
+        angular = dict(scheme="fixed", points=angular_points)
+    settings = MolecularGridSettings(radial=radial, angular=angular, rotate=37)
+    return settings.build(mol_data.atnums, mol_data.atcoords, store=store)
 
 
 def make_integration_grid(mol_data):

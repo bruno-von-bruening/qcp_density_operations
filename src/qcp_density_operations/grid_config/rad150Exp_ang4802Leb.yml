@@ -1,0 +1,9 @@
+grid:
+  radial:
+    scheme: exponential
+    points: 150
+    rmin: 0.001
+    rmax: 45.0
+  angular:
+    scheme: fixed
+    points: 4802

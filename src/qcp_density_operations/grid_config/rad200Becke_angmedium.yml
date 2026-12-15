@@ -1,0 +1,7 @@
+grid:
+  radial:
+    scheme: becke
+    points: 200
+  angular:
+    scheme: pruned
+    preset: medium

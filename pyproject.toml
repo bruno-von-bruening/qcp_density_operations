@@ -16,6 +16,9 @@ script-files = ["bin/qcp_dens_exe.py"]
 where = ["src"]
 include = ["qcp_density_operations*"]
 
+[tool.setuptools.package-data]
+"qcp_density_operations" = ["grid_config/*.yml"]
+
 [tool.setuptools_scm]
 # version_scheme = "post-release"
 # local_scheme = "dirty-tag"

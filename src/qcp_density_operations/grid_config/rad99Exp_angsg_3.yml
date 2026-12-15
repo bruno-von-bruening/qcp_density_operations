@@ -1,0 +1,7 @@
+grid:
+  radial:
+    scheme: exponential
+    points: 99
+  angular:
+    scheme: pruned
+    preset: sg_3

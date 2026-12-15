@@ -1,0 +1,7 @@
+grid:
+  radial:
+    scheme: exponential
+    points: 200
+  angular:
+    scheme: fixed
+    points: 1202

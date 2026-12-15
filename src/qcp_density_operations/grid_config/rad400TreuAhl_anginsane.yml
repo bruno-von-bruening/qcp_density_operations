@@ -1,0 +1,3 @@
+grid:
+  radial: {scheme: treutler-ahlrichs, points: 400}
+  angular: {scheme: pruned, preset: insane}

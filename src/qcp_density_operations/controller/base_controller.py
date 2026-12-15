@@ -28,9 +28,10 @@ class density_eval_controller(controller_model, validate_assignment=True):
         description="Gaussian formatted checkpoint (.fchk) file containing the wave function",
     )
     execute: bool = Field(False, description="Execute the configured job when invoked by qcp_dens_exe.py")
-    radial_points: int = Field(400, ge=2, description="Number of Gauss–Legendre radial shells per atom")
+    radial_points: int = Field(400, ge=2, description="Number of radial shells per atom")
+    radial_scheme: Literal["becke", "treutler-ahlrichs", "mura-knowles"] = "becke"
     radial_scale: float = Field(
-        1.0, gt=0, allow_inf_nan=False, description="Becke radial transform scale R in bohr"
+        1.0, gt=0, allow_inf_nan=False, description="Radial scale multiplier (Becke uses a base radius of one bohr)"
     )
     # These qc-grid pruning tables define angular resolution by radius, so the
     # radial point count can be selected independently for all covered elements.
@@ -38,12 +39,20 @@ class density_eval_controller(controller_model, validate_assignment=True):
         "insane", description="qc-grid angular pruning preset for the Lebedev shells"
     )
 
+    angular_points: int | None = Field(
+        None, gt=0, description="Lebedev size per shell, or maximum size when pruning is enabled"
+    )
+    angular_pruning: bool = Field(True, description="Use the element-dependent angular pruning preset")
+
     def make_grid(self, molecule):
         """Build the configured molecular grid and retain its atom-centered shells."""
         return make_molecular_grid(
             molecule,
             radial_points=self.radial_points,
             radial_scale=self.radial_scale,
+            radial_scheme=self.radial_scheme,
             angular_preset=self.angular_preset,
+            angular_points=self.angular_points,
+            angular_pruning=self.angular_pruning,
             store=True,
         )
