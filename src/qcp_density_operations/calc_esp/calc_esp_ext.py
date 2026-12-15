@@ -1,4 +1,36 @@
+import ctypes
+from functools import lru_cache
+
 from . import *
+
+from .settings import ESPKernelSettings, SwitchIterations, SwitchOnset, SwitchRadius, TileSize
+
+
+# Integral of u * (1 - s_k(u)) on [0, 1], from integrating the
+# composed smoothstep polynomial term by term, rounded to float64.
+SWITCH_MOMENTS = {
+    1: 3 / 20,
+    2: 213 / 1540,
+    3: 405173391 / 3080806300,
+    4: 0.12803595435038792,
+    5: 0.1263794092137243,
+}
+
+
+@lru_cache(maxsize=64)
+def _short_range_cubic_moment(onset, radius, iterations):
+    """Integrate r³ B(r) with a polynomial-exact Gauss–Legendre rule."""
+    import numpy as np
+
+    # Within the transition r³ B(r) has degree 3 + 3**iterations.
+    nodes, weights = np.polynomial.legendre.leggauss((3**iterations + 5) // 2)
+    width = radius - onset
+    radii = onset + width * (nodes + 1) / 2
+    short = (1 - nodes) / 2
+    for _ in range(iterations):
+        short = short**2 * (3 - 2 * short)
+    return onset**4 / 4 + width / 2 * np.dot(weights, radii**3 * short)
+
 
 def process_input(input):
     vertices, points, input_type =[None, None, None]
@@ -31,44 +63,81 @@ def process_input(input):
     return np.array(vertices), np.array(faces), input_type
 
 
+_DOUBLE_ARRAY = np.ctypeslib.ndpointer(dtype=np.float64, flags=("C_CONTIGUOUS", "ALIGNED"))
+_KERNEL_OPTIONS = {
+    "calculate_esp": (),
+    "calculate_esp_switched_interval": (ctypes.c_int, ctypes.c_double, ctypes.c_int, ctypes.c_double),
+}
+
+
+@lru_cache(maxsize=None)
+def _bound_kernel(library_path, name):
+    kernel = getattr(ctypes.CDLL(library_path), name)
+    kernel.argtypes = (ctypes.c_int, ctypes.c_int, *([_DOUBLE_ARRAY] * 5), *_KERNEL_OPTIONS[name])
+    kernel.restype = None
+    return kernel
+
+
 @validate_call
-def esp_rho_calc(points, integration_points, integration_weights, density, engine='fortran', calc_lib: pdtc_file|None=None):
+def esp_rho_calc(points, integration_points, integration_weights, density, engine=None, calc_lib: pdtc_file|None=None, tile_size: TileSize | None = None,
+                 switch_radius: SwitchRadius | None = None, target_density=None,
+                 switch_iterations: SwitchIterations | None = None, settings: ESPKernelSettings | None = None,
+                 switch_onset: SwitchOnset | None = None, target_laplacian=None):
     """Calculate electrostatic interaction of density with each point for density"""
 
     print(f"Number of points {len(points)}, number of density points {len(density)}")
     import numpy as np
-    if engine=='fortran':
-        import ctypes
-
-        assert calc_lib is not None, f"For {engine} an so file is expected"
-        flib= ctypes.cdll.LoadLibrary(calc_lib)
-
-        calc_esp_f90 = flib.calculate_esp
-
-        ar_ty=ctypes.POINTER(ctypes.c_double)
-        calc_esp_f90.argtypes= [ 
-            # legnth , eval_points, integration_points, integration_weights, density, esp
-            ctypes.c_int, ctypes.c_int, ar_ty, ar_ty, ar_ty, ar_ty, ar_ty ]
-        #calc_esp_f90.restype = ctypes.c_double
-
-        esp=[0.0 for i in range(len(density)) ]
-        array_type=ctypes.c_double * len(points)
-        def nparray_to_ctypes(array):
-            array=copy.deepcopy(array)
-            shape=array.shape
-            data_type=ctypes.c_double
-            for x in list(shape)[::-1]:
-                data_type=(data_type*x)
-            array = (data_type)(*array)# (*(tuple(i) for i in array))
-            return array
-        points_c=nparray_to_ctypes(points.reshape(-1))
-        integration_points_c=nparray_to_ctypes(integration_points.reshape(-1))
-        integration_weights_c=nparray_to_ctypes(integration_weights.reshape(-1))
-        density_c=nparray_to_ctypes(density.reshape(-1))
-        esp=nparray_to_ctypes(np.array([0.0 for x in range(len(points))]))
-        
-        calc_esp_f90( int(len(points)), len(density), points_c, integration_points_c, integration_weights_c, density_c, esp)
-        esp=np.ctypeslib.as_array(esp, shape=None)
+    options = (settings or ESPKernelSettings()).with_options(
+        engine=engine, tile_size=tile_size, switch_radius=switch_radius, switch_iterations=switch_iterations, switch_onset=switch_onset)
+    engine, tile_size = options.engine, options.tile_size
+    if options.range_separation is not None:
+        switch_onset = options.range_separation.onset_bohr
+        switch_radius = options.range_separation.radius_bohr
+        switch_iterations = options.range_separation.iterations
+    if switch_radius is not None:
+        target_density = np.asarray(target_density, dtype=float)
+        if target_density.shape != (len(points),) or not np.isfinite(target_density).all():
+            raise ValueError("Provide one finite target_density per ESP point for range separation")
+    profile = options.range_separation
+    second_order = profile is not None and profile.density_order == 2
+    if second_order:
+        target_laplacian = np.asarray(target_laplacian, dtype=float)
+        if target_laplacian.shape != (len(points),) or not np.isfinite(target_laplacian).all():
+            raise ValueError("Provide one finite target_laplacian per ESP point for density_order=2")
+    if engine == "fortran":
+        if calc_lib is None:
+            raise ValueError("The Fortran ESP engine requires calc_lib")
+        targets, sources, weights, rho = (
+            np.require(array, dtype=np.float64, requirements=["C", "A"])
+            for array in (points, integration_points, integration_weights, density)
+        )
+        if targets.shape != (len(targets), 3) or sources.shape != (len(rho), 3):
+            raise ValueError("Expected target and integration coordinates with shape (N, 3)")
+        if weights.size != len(rho) or rho.size != len(rho):
+            raise ValueError("Each integration point requires one weight and density")
+        esp = np.empty(len(targets), dtype=np.float64)
+        args = [len(targets), len(rho), targets, sources, weights, rho, esp]
+        if switch_radius is None and tile_size is None:
+            name = "calculate_esp"
+        else:
+            name = "calculate_esp_switched_interval"
+            args.extend([tile_size or 32, switch_radius or 0.0, switch_iterations or 1, switch_onset or 0.0])
+        kernel = _bound_kernel(os.path.realpath(calc_lib), name)
+        kernel(*args)
+    elif engine == "numpy" and switch_radius is not None:
+        charges = np.ravel(integration_weights) * np.ravel(density)
+        sources = np.asarray(integration_points)
+        esp = np.empty(len(points))
+        for i, point in enumerate(points):
+            r = np.linalg.norm(sources - point, axis=1)
+            long_range = np.ones_like(r)
+            inside = r < switch_radius
+            t = np.maximum(r[inside] - switch_onset, 0.) / (switch_radius - switch_onset)
+            for _ in range(switch_iterations):
+                t = t*t*(3 - 2*t)
+            long_range[inside] = t
+            np.divide(long_range, r, out=long_range, where=r > 0)
+            esp[i] = np.dot(charges, long_range)
     elif engine=='numpy':
         esp=[]
         for position in points:
@@ -110,6 +179,15 @@ def esp_rho_calc(points, integration_points, integration_weights, density, engin
 
 
     ##############
+    if switch_radius is not None:
+        moment = SWITCH_MOMENTS[switch_iterations]
+        width = switch_radius - switch_onset
+        # The symmetric switch integrates to 1/2 across its transition.
+        radial_moment = switch_onset * switch_radius / 2 + width**2 * moment
+        esp += 4 * np.pi * radial_moment * target_density
+        if second_order:
+            moment3 = _short_range_cubic_moment(switch_onset, switch_radius, switch_iterations)
+            esp += (2 * np.pi / 3) * moment3 * target_laplacian
     return esp
 
 def esp_nuc_calc(points, nuclear_coordinates, nuclear_charges):
