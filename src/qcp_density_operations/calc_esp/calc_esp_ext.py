@@ -3,7 +3,7 @@ from functools import lru_cache
 
 from . import *
 
-from .settings import ESPKernelSettings, SwitchIterations, SwitchOnset, SwitchRadius, TileSize
+from .settings import ESPKernelSettings
 
 
 # Integral of u * (1 - s_k(u)) on [0, 1], from integrating the
@@ -79,27 +79,20 @@ def _bound_kernel(library_path, name):
 
 
 @validate_call
-def esp_rho_calc(points, integration_points, integration_weights, density, engine=None, calc_lib: pdtc_file|None=None, tile_size: TileSize | None = None,
-                 switch_radius: SwitchRadius | None = None, target_density=None,
-                 switch_iterations: SwitchIterations | None = None, settings: ESPKernelSettings | None = None,
-                 switch_onset: SwitchOnset | None = None, target_laplacian=None):
-    """Calculate electrostatic interaction of density with each point for density"""
-
-    print(f"Number of points {len(points)}, number of density points {len(density)}")
-    import numpy as np
-    options = (settings or ESPKernelSettings()).with_options(
-        engine=engine, tile_size=tile_size, switch_radius=switch_radius, switch_iterations=switch_iterations, switch_onset=switch_onset)
-    engine, tile_size = options.engine, options.tile_size
-    if options.range_separation is not None:
-        switch_onset = options.range_separation.onset_bohr
-        switch_radius = options.range_separation.radius_bohr
-        switch_iterations = options.range_separation.iterations
-    if switch_radius is not None:
+def esp_rho_calc(points, integration_points, integration_weights, density, *,
+                 settings: ESPKernelSettings = ESPKernelSettings(), calc_lib: pdtc_file | None = None,
+                 target_density=None, target_laplacian=None):
+    """Evaluate the electronic Coulomb integral at each target point."""
+    engine, tile_size = settings.engine, settings.tile_size
+    profile = settings.range_separation
+    switch_radius = profile.radius_bohr if profile else None
+    switch_iterations = profile.iterations if profile else 1
+    switch_onset = profile.onset_bohr if profile else 0.0
+    second_order = profile is not None and profile.density_order == 2
+    if profile is not None:
         target_density = np.asarray(target_density, dtype=float)
         if target_density.shape != (len(points),) or not np.isfinite(target_density).all():
             raise ValueError("Provide one finite target_density per ESP point for range separation")
-    profile = options.range_separation
-    second_order = profile is not None and profile.density_order == 2
     if second_order:
         target_laplacian = np.asarray(target_laplacian, dtype=float)
         if target_laplacian.shape != (len(points),) or not np.isfinite(target_laplacian).all():
@@ -121,7 +114,7 @@ def esp_rho_calc(points, integration_points, integration_weights, density, engin
             name = "calculate_esp"
         else:
             name = "calculate_esp_switched_interval"
-            args.extend([tile_size or 32, switch_radius or 0.0, switch_iterations or 1, switch_onset or 0.0])
+            args.extend([tile_size or 32, switch_radius or 0.0, switch_iterations, switch_onset])
         kernel = _bound_kernel(os.path.realpath(calc_lib), name)
         kernel(*args)
     elif engine == "numpy" and switch_radius is not None:
@@ -157,28 +150,6 @@ def esp_rho_calc(points, integration_points, integration_weights, density, engin
             elst=np.dot(elst, integration_weights)
             esp.append(elst)
         esp=np.array(esp)
-    else:
-        raise Exception(f"Modus is not valid: {modus}  -> choose from {avail_modi}")
-
-
-
-
-    #average.argtypes= [ ctypes.POINTER(ctypes.c_double), ctypes.c_int ]
-    #average.restype= ctypes.c_double
-    #values= [1., 2. ,30.]
-    #array_type = ctypes.c_double * len(values)
-    #values_c = array_type( * values )
-    #b = average( values_c, 3)
-
-
-    #values_np = np.array(values)
-    #values_c = values_np.ctypes.data_as(ctypes.POINTER(ctypes.c_double))
-
-    #b =average( values_c , 3)
-
-
-
-    ##############
     if switch_radius is not None:
         moment = SWITCH_MOMENTS[switch_iterations]
         width = switch_radius - switch_onset

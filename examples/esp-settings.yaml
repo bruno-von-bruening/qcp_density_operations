@@ -1,0 +1,8 @@
+engine: fortran
+tile_size: 128
+range_separation:
+  switch: becke
+  onset_bohr: 0.0
+  radius_bohr: 0.2
+  iterations: 1
+  density_order: 0

@@ -18,8 +18,9 @@ def test_settings_reach_kernel():
     args = ([[0, 0, 0]], [[0.03, 0, 0]], [1.], [2.])
     options = ESPKernelSettings(engine="numpy", range_separation=RangeSeparationSettings())
     actual = esp_rho_calc(*args, settings=options, target_density=[1.])
-    expected = esp_rho_calc(*args, engine="numpy", switch_radius=0.2, switch_iterations=1, target_density=[1.])
-    np.testing.assert_array_equal(actual, expected)
+    t = 0.03 / 0.2
+    expected = 2 * t**2 * (3 - 2*t) / 0.03 + 4*np.pi * 0.2**2 * 3/20
+    assert actual[0] == pytest.approx(expected)
 
 
 @pytest.mark.parametrize("data", [

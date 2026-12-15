@@ -20,8 +20,67 @@ for the surface options. These four commands execute immediately.
 ```bash
 qcp_dens_exe.py ISODENS water.fchk --iso_dens 0.001 --grid_spacing 0.2 -o surface.json
 qcp_dens_exe.py ESP --dens water.fchk --surf surface.json -o esp.json
+OMP_NUM_THREADS=4 qcp_dens_exe.py ESP --dens water.fchk --surf surface.json --tile-size 128 -o esp-tiled.json
 qcp_dens_exe.py MUL_ESP --mom water.mom --grid surface.json -o multipole-map.json
 qcp_dens_exe.py EXPORT_ENVO --in-place -f install/qcp_dens_env.yml
+```
+
+For Fortran ESP, pass `--tile-size N` on the command line or `settings=ESPKernelSettings(tile_size=N)` to
+`calc_esp` or `esp_rho_calc` to process N surface vertices per tile. Omitting
+the option uses the original kernel. Set `OMP_NUM_THREADS` to control parallel
+tiles. Rebuild the native library when updating an existing installation.
+
+For a baseline comparison, run the same FCHK and surface with the same
+thread settings. Omit `--tile-size` for the untiled Fortran calculation,
+then repeat with `--tile-size 32` or `--tile-size 128`. For timings of the
+original Python wrapper and native kernel together, build revision `328557e`
+in a separate checkout.
+
+### ESP settings
+
+`ESPKernelSettings` holds the engine, tile size and an optional
+`RangeSeparationSettings` model. Both are available from
+`qcp_density_operations.calc_esp`. The [example ESP settings](examples/esp-settings.yaml)
+enable range separation and show all of the Becke switch parameters.
+
+```yaml
+engine: fortran
+tile_size: 128
+range_separation:
+  switch: becke
+  onset_bohr: 0.0
+  radius_bohr: 0.2
+  iterations: 1
+  density_order: 0
+```
+
+Run `qcp_dens_exe.py ESP --dens water.fchk --surf surface.json --settings examples/esp-settings.yaml`.
+Explicit CLI options override individual YAML fields, so adding `--tile-size 32`
+or `--switch-iterations 2` changes just that setting. An empty mapping (`{}`)
+selects unswitched, untiled Fortran. In Python, pass the model as `settings=`
+to `calc_esp` or `esp_rho_calc`. The ESP report records the effective options
+under `kernel_settings`.
+
+### Save a density grid and reuse it
+
+```sh
+qcp_dens_exe.py ESP --dens water.fchk --surf surface.json --write-grid water-grid.npz -o initial.json
+qcp_dens_exe.py ESP --dens water.fchk --surf surface.json --read-grid water-grid.npz --settings examples/esp-settings.yaml -o switched.json
+```
+
+The archive holds integration coordinates in bohr, quadrature weights in bohr³,
+density in electrons/bohr³, a format version and the SHA-256 digest of the input
+wavefunction file. Reopening it checks the file identity, array shapes, finite
+values and integrated electron count. Switched evaluations still sample the FCHK
+density at the requested targets. To reuse the same prepared grid in memory:
+
+```python
+from qcp_density_operations.calc_esp import ESP_driver, ESPKernelSettings, RangeSeparationSettings
+
+driver = ESP_driver("water.fchk", read_grid="water-grid.npz",
+                    eval_kernel=ESPKernelSettings(
+                        tile_size=128, range_separation=RangeSeparationSettings(radius_bohr=0.2, iterations=1)))
+potential_au = driver.evaluate(points_bohr)
 ```
 
 ### Automatic density evaluation settings
@@ -31,7 +90,7 @@ thread count from the number of points, AO basis size, and available threads.
 Pass `max_threads` or `batch_size` when constructing the evaluator to limit
 threads or set an explicit batch size. The ESP driver reuses a prepared
 evaluator across density calls. The calibration data, timing matrix, and
-reproduction commands are in the [density evaluation investigation](investigations/density_evaluation/README.md).
+reproduction commands are on the local `benchmarks` branch in `investigations/density_evaluation/README.md`.
 
 Density-evaluation wall time depends on the number of evaluation points, the
 number of atomic-orbital (AO) basis functions, the points per batch, and the
@@ -62,6 +121,20 @@ module. It scales the measured 1,380-AO reference batch by `1380 / n_basis`
 and rounds down to whole points. This keeps the number of AO values per
 worker batch approximately constant. Passing the grid size also limits the
 batch so that a short grid can be distributed across the workers.
+
+### Compare densities against a Psi4 fixture
+
+```sh
+python tests/density_grid/compare_fixture.py tests/density_grid/fixtures/water.fchk tests/density_grid/fixtures/water-density.json
+```
+
+The fixture stores total electron density at 132 Cartesian points, reference
+wall times, Psi4 version, thread count and FCHK digest. The comparison reports
+RMS and maximum absolute errors in electrons/bohr³ and median evaluator times.
+Timings cover density evaluation on prescribed points with the wavefunction
+already loaded. They depend on the machine and have no pass/fail cutoff.
+To regenerate the pair, run `tests/density_grid/generate_psi4_fixture.py` in
+a Psi4 environment with writable scratch and one BLAS thread.
 
 ## KLD jobs
 
@@ -165,6 +238,66 @@ Run
 There will be a warning from the `qc-grid` package in `atomgrid` about negative weights, but this has not caused a
 problem yet. As I remember this occurs for large angular grids.
 
+## Range-separated ESP integral
+
+When range separation is enabled, the Becke switch defaults to **0.20 bohr and one iteration**.
+We chose these defaults from a quick numerical study comparing ESP against Psi4 for
+four molecules. On the original C₂₄H₁₂ evaluation points this setting gave the
+lowest RMS deviation for both wavefunctions tested. The preferred radius varied
+with the target surface. The local `benchmarks` branch contains the results in
+`investigations/grid_acc_and_perform/surface_accuracy.md`.
+
+Enable the short-range density approximation with `--switch-radius`
+or set a radius explicitly, for example `--switch-radius 0.05`. In Python, pass
+`settings=ESPKernelSettings(range_separation=RangeSeparationSettings(radius_bohr=0.2))` to `calc_esp`. The low-level `esp_rho_calc` also takes
+`target_density`, the electron density at each target in electrons/bohr³.
+
+For a target $r_0$, let $d_j=|r_j-r_0|$ and $R$ be the switch radius.
+The positive electronic Coulomb integral is approximated by
+
+$$
+4\pi\rho(r_0)\int_0^R B(r)\,r\,dr
++ \sum_j [1-B(d_j)]\,\frac{\rho(r_j)w_j}{d_j}.
+$$
+
+The long-range fraction $1-B(r)$ is obtained by applying $s(u)=u^2(3-2u)$
+a configurable number of times. With an inner onset $a$ and outer radius $R$,
+$u=\mathrm{clip}((r-a)/(R-a),0,1)$. The default onset is zero.
+For a transition from 0.05 to 0.15 bohr, use
+`--switch-onset 0.05 --switch-radius 0.15 --switch-iterations 1`
+or `RangeSeparationSettings(onset_bohr=0.05, radius_bohr=0.15, iterations=1)`.
+The analytic short-range correction includes the entire interval below the onset. Use
+`--switch-iterations N` or `RangeSeparationSettings(iterations=N)` (1–5, default 1). Fewer
+iterations give a gentler transition. All profiles cross 50% at $(a+R)/2$
+and reach 100% at $R$. The analytic short-range moment follows the profile.
+The switched grid kernel has limiting value
+zero at coincidence and equals $1/r$ for $r\ge R$. The short-range term uses
+the FCHK density at the target and the exact radial moment of the switch.
+The total ESP is the nuclear potential minus this electronic integral.
+
+With range separation enabled, the default `density_order: 0` uses the
+constant-density approximation. Set `density_order: 2` to include curvature.
+The wavefunction-backed driver then computes the analytic GBasis density
+Laplacian at each target. When calling `esp_rho_calc` with precomputed arrays,
+pass `target_laplacian` in electrons/bohr⁵. Spherical integration cancels the
+linear gradient term and averages the quadratic Taylor term to
+$r^2 \nabla^2\rho(r_0)/6$. The additional term in the positive electronic integral is
+
+$$
+\frac{2\pi}{3}\nabla^2\rho(r_0)\int_0^R r^3 B(r)\,dr.
+$$
+
+We validated the expansion at the largest-error DF-HF/aug-cc-pVTZ helium target
+on the 10⁻² surface using the 300-shell Treutler–Ahlrichs grid with uncapped
+`insane` pruning. The test evaluates the actual density on the sphere at half
+the cutoff (0.10 bohr) and directly integrates it throughout the 0.20-bohr
+short-range sphere. For the one-iteration switch, the absolute short-range
+error fell from 0.01844 to 0.0000649 kJ/mol with the Laplacian. The total ESP
+error fell from 1.321 to 1.303 kJ/mol at this target. The same test checks the
+fourth-order coefficient against an anisotropic quartic polynomial.
+The local `benchmarks` branch contains the validation script at
+`investigations/check_grids/validate_short_range_expansion.py` and the timing
+comparison in `DEV_NOTES.md`.
 
 # TODO
 - [x] Compile and install the fortran library independently. (Just ask AI how to do that)
@@ -175,4 +308,3 @@ See github project: https://github.com/theochem/grid/
 
 [^2]: Kim, T. D.; Pujal, L.; Richer, M.; Van Zyl, M.; Martínez-González, M.; Tehrani, A.; Chuiko, V.; Sánchez-Díaz, G.; Sanchez, W.; Adams, W.; Huang, X.; Kelly, B. D.; Vöhringer-Martinez, E.; Verstraelen, T.; Heidar-Zadeh, F.; Ayers, P. W. GBasis: A Python library for evaluating functions, functionals, and integrals expressed with Gaussian basis functions. *The Journal of Chemical Physics* **2024**, 161 (4). https://doi.org/10.1063/5.0216776.
 See github project: https://github.com/theochem/gbasis
-

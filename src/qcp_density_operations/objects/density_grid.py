@@ -7,7 +7,8 @@ from typing import List, Union
 from iodata import IOData, load_one
 
 from qcp_density_operations import pdtc_file, validate_call
-from qcp_density_operations.density_eval.density_eval import evaluate_density, make_integration_grid
+from qcp_density_operations.density_eval import DensityEvaluator
+from qcp_density_operations.grid_settings import MolecularGridSettings
 from qcp_density_operations.objects.integration_grid import integration_grid
 from qcp_density_operations.util.fchk_wrapper import hacked_fchk_file
 
@@ -52,7 +53,7 @@ class density_grid(DensityOnGrid):
         if not isinstance(mol_data, IOData):
             mol_data = load_molecule(mol_data)
 
-        points, weights = make_integration_grid(mol_data)
-        values = evaluate_density(mol_data, points)
-        super().__init__(grid_points=points, weights=weights, values=values)
+        grid = MolecularGridSettings.density_defaults().build(mol_data, store=False)
+        values = DensityEvaluator(mol_data).evaluate(grid.points)
+        super().__init__(grid_points=grid.points, weights=grid.weights, values=values)
         self.check()

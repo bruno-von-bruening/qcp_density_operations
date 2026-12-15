@@ -1,7 +1,9 @@
 import numpy as np
 import pytest
 
-from qcp_density_operations.calc_esp.calc_esp import get_fortran_lib
+from qcp_density_operations.calc_esp.settings import ESPKernelSettings
+
+from qcp_density_operations.calc_esp.driver import get_fortran_lib
 from qcp_density_operations.calc_esp.calc_esp_ext import esp_rho_calc
 
 
@@ -13,5 +15,5 @@ def test_tile_size_preserves_fortran_quadrature(size):
     args = (targets, [[0, 0, 0], [1, 0, 0]], [1.5, 0.5], [2.0, 3.0])
     lib = get_fortran_lib()
     expected = esp_rho_calc(*args, calc_lib=lib)
-    result = esp_rho_calc(*args, calc_lib=lib, tile_size=size)
+    result = esp_rho_calc(*args, calc_lib=lib, settings=ESPKernelSettings(tile_size=size))
     np.testing.assert_allclose(result, expected, rtol=1e-14, atol=1e-14)

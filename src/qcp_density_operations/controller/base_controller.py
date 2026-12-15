@@ -29,7 +29,3 @@ class density_eval_controller(controller_model, validate_assignment=True):
     )
     execute: bool = Field(False, description="Execute the configured job when invoked by qcp_dens_exe.py")
     grid: MolecularGridSettings | None = None
-
-    def make_grid(self, molecule):
-        settings = self.grid or MolecularGridSettings.density_defaults()
-        return settings.build(molecule)

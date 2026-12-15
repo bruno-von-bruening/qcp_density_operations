@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from threading import RLock
 
 import numpy as np
-from gbasis.evals.density import evaluate_density
+from gbasis.evals.density import evaluate_density, evaluate_density_laplacian
 from gbasis.wrappers import from_iodata
 
 from .defaults import choose_density_settings, positive_integer
@@ -55,7 +55,14 @@ class DensityEvaluator:
         self.batch_size = None if batch_size is None else positive_integer(batch_size, "batch_size")
 
     def evaluate(self, points, *, on_first_batch=None):
-        """Evaluate ordered points and optionally report the first completed batch."""
+        """Evaluate ordered points using measured batch and thread defaults."""
+        return self._sample(points, evaluate_density, on_first_batch=on_first_batch)
+
+    def laplacian(self, points):
+        """Evaluate the analytic Cartesian density Laplacian in electrons/bohr⁵."""
+        return self._sample(points, evaluate_density_laplacian)
+
+    def _sample(self, points, evaluate_block, *, on_first_batch=None):
         points = np.asarray(points)
         if points.ndim != 2 or points.shape[1] != 3:
             raise ValueError("Expected coordinates with shape (N, 3)")
@@ -71,7 +78,7 @@ class DensityEvaluator:
                 for start in range(0, len(points), batch):
                     stop = min(start + batch, len(points))
                     block = slice(start, stop)
-                    density[block] = evaluate_density(self.density_matrix, self.basis, points[block])
+                    density[block] = evaluate_block(self.density_matrix, self.basis, points[block])
                     if start == 0 and on_first_batch is not None:
                         on_first_batch(stop)
         return density

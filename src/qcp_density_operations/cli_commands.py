@@ -35,13 +35,41 @@ def esp(argv):
     """Evaluate the electrostatic potential on one or more surfaces."""
     from qcp_density_operations.calc_esp.calc_esp import avail_modi, calc_esp
 
+    from .calc_esp.settings import ESPKernelSettings
+    from pathlib import Path
+    import yaml
+
     parser = command_parser("ESP", esp.__doc__)
     parser.add_argument("--dens", required=True, help="Gaussian formatted checkpoint (.fchk)")
     parser.add_argument("--surf", required=True, nargs="+", help="Surface grid or JSON files")
-    parser.add_argument("--engine", choices=avail_modi, default="fortran")
+    cache = parser.add_mutually_exclusive_group()
+    cache.add_argument("--write-grid", type=Path, help="Save the evaluated integration grid to a NumPy archive")
+    cache.add_argument("--read-grid", type=Path, help="Reuse the evaluated integration grid for this FCHK")
+    parser.add_argument("--settings", type=Path, help="YAML file containing ESP kernel settings")
+    parser.add_argument("--engine", choices=avail_modi)
+    parser.add_argument("--switch-iterations", type=int, choices=range(1, 6),
+                        help="Becke switch iterations (default 1; fewer gives a gentler transition)")
+    parser.add_argument("--switch-onset", type=float, help="Inner Becke switch radius in bohr (default 0)")
+    parser.add_argument("--switch-radius", type=float, nargs="?", const=0.2,
+                        help="Enable range separation with this radius in bohr (default when enabled: 0.20)")
+    parser.add_argument("--tile-size", type=int,
+                        help="Use tiled Fortran ESP with this many surface vertices per tile")
     parser.add_argument("-o", "--output_name", help="Output map filename")
     args = parser.parse_args(argv)
-    calc_esp(args.dens, args.surf, engine=args.engine, output_name=args.output_name)
+    try:
+        options = ESPKernelSettings()
+        if args.settings is not None:
+            with args.settings.open(encoding="utf-8") as stream:
+                options = ESPKernelSettings.model_validate(yaml.safe_load(stream))
+        if args.switch_iterations is not None and args.switch_radius is None and options.range_separation is None:
+            parser.error("--switch-iterations requires --switch-radius or a configured range_separation")
+        options = options.with_options(engine=args.engine, tile_size=args.tile_size,
+                                       switch_radius=args.switch_radius, switch_iterations=args.switch_iterations,
+                                       switch_onset=args.switch_onset)
+    except (ValueError, OSError, yaml.YAMLError) as error:
+        parser.error(str(error))
+    calc_esp(args.dens, args.surf, output_name=args.output_name, settings=options,
+             read_grid=args.read_grid, write_grid=args.write_grid)
 
 
 def mul_esp(argv):

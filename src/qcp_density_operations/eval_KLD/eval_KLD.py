@@ -23,7 +23,7 @@ from qcp_objects.objects.isa import Stockholder_Partitioning
 
 from qcp_density_operations import pdtc_file, validate_call
 from qcp_density_operations.density_eval import DensityEvaluator
-from qcp_density_operations.density_eval.density_eval import make_molecular_grid
+from qcp_density_operations.grid_settings import MolecularGridSettings
 from qcp_density_operations.eval_KLD.KLD_controller import KLD_controller, ThreadCount
 from qcp_density_operations.objects.density_grid import DensityOnGrid, load_molecule
 from qcp_density_operations.util.import_helper import myBM
@@ -270,7 +270,8 @@ def _integrate(part, dens, job, threads, workers):
         with tracker.timer("load_molecule"):
             molecule = load_molecule(dens)
         with tracker.timer("build_grid"):
-            grid = job.make_grid(molecule) if job is not None else make_molecular_grid(molecule, store=True)
+            settings = job.grid if job is not None else None
+            grid = (settings or MolecularGridSettings.density_defaults()).build(molecule)
 
     with tracker.timer("prepare_samples" if molecule is None else "evaluate_density"):
         if isinstance(dens, DensityOnGrid):

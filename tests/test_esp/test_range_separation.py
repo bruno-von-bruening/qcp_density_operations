@@ -2,7 +2,9 @@ import numpy as np
 import pytest
 from scipy.integrate import quad
 
-from qcp_density_operations.calc_esp.calc_esp import get_fortran_lib
+from qcp_density_operations.calc_esp.settings import ESPKernelSettings, RangeSeparationSettings
+
+from qcp_density_operations.calc_esp.driver import get_fortran_lib
 from qcp_density_operations.calc_esp.calc_esp_ext import esp_rho_calc
 
 
@@ -28,21 +30,23 @@ def test_range_separated_potential(engine, tile, onset, radius, iterations):
         for dist, charge in zip(np.linalg.norm(sources-point, axis=1), weights*rho):
             if dist > 0:
                 expected[i] += charge * (1-becke_short(dist, radius, iterations, onset)) / dist
-    actual = esp_rho_calc(targets, sources, weights, rho, engine=engine,
+    profile = RangeSeparationSettings(radius_bohr=radius, onset_bohr=onset, iterations=iterations)
+    settings = ESPKernelSettings(engine=engine, tile_size=tile, range_separation=profile)
+    actual = esp_rho_calc(targets, sources, weights, rho, settings=settings,
                           calc_lib=get_fortran_lib() if engine == "fortran" else None,
-                          tile_size=tile, switch_onset=onset, switch_radius=radius, target_density=local, switch_iterations=iterations)
+                          target_density=local)
     np.testing.assert_allclose(actual, expected, atol=2e-13, rtol=2e-14)
 
 
 def test_range_separation_requires_target_density():
     with pytest.raises(ValueError, match="target_density"):
-        esp_rho_calc([[0., 0., 0.]], [[1., 0., 0.]], [1.], [1.], engine="numpy", switch_radius=0.05)
+        esp_rho_calc([[0., 0., 0.]], [[1., 0., 0.]], [1.], [1.],
+                     settings=ESPKernelSettings(engine="numpy", range_separation=RangeSeparationSettings()))
 
 
 @pytest.mark.parametrize("engine", ["numpy", "fortran"])
 @pytest.mark.parametrize("onset,iterations", [(0., 1), (0.05, 2), (0.05, 5)])
 def test_second_order_correction(engine, onset, iterations):
-    from qcp_density_operations.calc_esp.settings import ESPKernelSettings, RangeSeparationSettings
 
     radius = 0.2
     local = np.array([1., 2.])
@@ -64,7 +68,6 @@ def test_second_order_correction(engine, onset, iterations):
 
 def test_quadratic_density_against_3d_spherical_quadrature():
     from grid import AngularGrid
-    from qcp_density_operations.calc_esp.settings import ESPKernelSettings, RangeSeparationSettings
 
     # Use a nonzero gradient and a Hessian with anisotropic and mixed terms.
     gradient = np.array([1., 4., -3.])
