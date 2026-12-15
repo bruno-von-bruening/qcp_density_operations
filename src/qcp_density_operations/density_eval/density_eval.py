@@ -1,26 +1,20 @@
 
 from iodata import load_one, IOData
-from gbasis.wrappers import from_iodata
-from gbasis.evals.density import evaluate_density as gbasis_eval_dens
 
 from grid.molgrid import MolGrid
 from qcp_density_operations.grid_settings import MolecularGridSettings
 from qcp_global_utils.environment.file_handling import pdtc_file
 
-from . import *
+from . import DensityEvaluator, val_call
 
 @val_call
 def evaluate_density(mol_data: pdtc_file|IOData, grid):
 
     if isinstance(mol_data, str):
         mol_data = load_one(mol_data)
-    
-    ao_basis = from_iodata(mol_data)
-    rdm = mol_data.one_rdms["scf"]
-    rho = gbasis_eval_dens(rdm, ao_basis, grid)
-    #rho_mesh=rho.reshape(tuple(shape))
-    #points_mesh=grid.reshape( (*shape, 3) )
-    return rho #points_mesh, rho_mesh
+
+    # A one-shot call uses the same evaluator as callers that retain it across batches.
+    return DensityEvaluator(mol_data).evaluate(grid)
 
 def make_molecular_grid(
     mol_data, *, radial_points=400, radial_scale=1.0, angular_preset="insane",

@@ -24,6 +24,45 @@ qcp_dens_exe.py MUL_ESP --mom water.mom --grid surface.json -o multipole-map.jso
 qcp_dens_exe.py EXPORT_ENVO --in-place -f install/qcp_dens_env.yml
 ```
 
+### Automatic density evaluation settings
+
+`DensityEvaluator(molecule).evaluate(points)` selects a batch size and BLAS
+thread count from the number of points, AO basis size, and available threads.
+Pass `max_threads` or `batch_size` when constructing the evaluator to limit
+threads or set an explicit batch size. The ESP driver reuses a prepared
+evaluator across density calls. The calibration data, timing matrix, and
+reproduction commands are in the [density evaluation investigation](investigations/density_evaluation/README.md).
+
+Density-evaluation wall time depends on the number of evaluation points, the
+number of atomic-orbital (AO) basis functions, the points per batch, and the
+thread count. With a process pool, record the worker count and the BLAS threads
+per worker separately. The throughput benchmarks report seconds per 100,000
+points, measured from dispatch of the first batch through assembly of the
+density array with the workers ready.
+
+For a large grid with many full batches, total evaluation time grows roughly
+in proportion to the point count. On a fixed machine with a similar point
+distribution, the **time per point** approaches a rate governed by basis size,
+batch size, and parallelism. For these grids, select the batch size and thread
+count as a function of AO basis size within the available CPU budget. For
+small grids, also use the actual point count when choosing settings because a
+partial batch or idle workers can dominate the timing.
+
+For a single process, `choose_large_grid_settings(n_basis, max_threads)` in
+`qcp_density_operations.density_eval` returns the recommended batch size and
+BLAS thread count. It uses the nearest measured basis size on a logarithmic
+scale and prefers fewer threads within 5% of the best estimated time per
+point. The evaluator uses this steady-state rule when the grid contains at
+least 20 of the largest candidate batches. The timing profile can be rebuilt
+from new benchmark data without changing the selection rule.
+
+For a process pool with one BLAS thread per worker, use
+`choose_worker_batch_size(n_basis, workers, n_points=...)` from the same
+module. It scales the measured 1,380-AO reference batch by `1380 / n_basis`
+and rounds down to whole points. This keeps the number of AO values per
+worker batch approximately constant. Passing the grid size also limits the
+batch so that a short grid can be distributed across the workers.
+
 ## KLD jobs
 
 This command writes the wave function, stockholder solution, and grid settings to `KLD.yaml`.
