@@ -6,7 +6,6 @@ import pytest
 import yaml
 from grid import AtomGrid, BeckeRTransform, BeckeWeights, GaussChebyshev, GaussLegendre, MolGrid
 
-from qcp_density_operations.density_eval.density_eval import make_molecular_grid
 from qcp_density_operations.grid_settings import MolecularGridSettings
 
 
@@ -30,10 +29,6 @@ def test_becke_roundtrip(molecule, rule, rotate, quadrature, origin, scale):
                                     BeckeWeights(), rotate=rotate)
     np.testing.assert_array_equal(actual.points, reference.points)
     np.testing.assert_array_equal(actual.weights, reference.weights)
-    if rule == "gauss-legendre":
-        legacy = make_molecular_grid(molecule, radial_points=35, angular_preset="fine")
-        np.testing.assert_array_equal(legacy.weights, actual.weights)
-        np.testing.assert_array_equal(legacy.points, actual.points)
 
 
 @pytest.mark.parametrize("preset, count, cap", [("insane", 50, 110), ("sg_2", 75, None), ("g1", 35, None)])

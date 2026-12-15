@@ -8,7 +8,7 @@ CONTROLLER = KLD_controller
 
 
 def add_arguments(parser, input_path):
-    for flag, name in (("--wfn", "wave_function"), ("--part", "stockholder_weights")):
+    for flag, name in (("--wfn", "wave_function"), ("--part", "stockholder_weights"), ("--density-file", "density_file")):
         field = CONTROLLER.model_fields[name]
         parser.add_argument(flag, dest=name, type=input_path, metavar=field.default, help=field.description)
 

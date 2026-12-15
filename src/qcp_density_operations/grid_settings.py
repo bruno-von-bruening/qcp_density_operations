@@ -1,8 +1,6 @@
 """Serializable molecular quadratures shared by the density and HORTON runners.
 
-Coordinates and radial lengths are in bohr. The shorthand defaults in this
-model follow the packaged HORTON catalog. Density jobs supply their legacy
-settings explicitly via make_molecular_grid.
+Coordinates and radial lengths are in bohr.
 """
 import hashlib
 import json
@@ -151,6 +149,15 @@ class MolecularGridSettings(GridParameters):
     rotate: Annotated[int, Field(ge=0)] = 0
     becke_order: Annotated[int, Field(gt=0)] = 3
     becke_radii: dict[int, Positive] | None = None
+
+    @classmethod
+    def density_defaults(cls):
+        """Quadrature used for density integrations on a wavefunction."""
+        return cls(
+            radial=BeckeRadial(points=400, scale=1.0, rmin=0.0, quadrature="gauss-legendre"),
+            angular=PrunedAngular(preset="insane"),
+            rotate=37,
+        )
 
     def build(self, atnums=None, atcoords_bohr=None, *, store=True, mol=None):
         """Build a grid from atomic numbers and bohr centers, or from a molecule.

@@ -46,8 +46,9 @@ def test_configure_then_execute_from_yaml(tmp_path):
 
     settings = yaml.safe_load(config.read_text())
     settings.update(
-        job="kLd", execute=True, radial_points=35, radial_scale=1.5,
-        angular_preset="coarse", output_file="water-result.yaml",
+        job="kLd", execute=True, grid={"radial": {"scheme": "becke", "points": 35, "scale": 1.5, "rmin": 0,
+                         "quadrature": "gauss-legendre"},
+              "angular": {"scheme": "pruned", "preset": "coarse"}, "rotate": 37}, output_file="water-result.yaml",
     )
     config.write_text(yaml.safe_dump(settings))
     run_cli(tmp_path, "-c", config)
@@ -89,16 +90,16 @@ def test_par_returns_controller_and_main_writes_template(tmp_path, capsys, monke
 
 def test_main_loads_partial_yaml_using_controller_defaults(tmp_path, monkeypatch):
     cli = runpy.run_path(str(SCRIPT))
-    monkeypatch.setattr(KLD_controller, "__default_values__", {"radial_points": 35, "radial_scale": 1.5})
+    monkeypatch.setattr(KLD_controller, "__default_values__", {"output_file": "custom.yaml"})
     path = tmp_path / "job.yaml"
-    path.write_text(yaml.safe_dump({"wave_function": str(WFN), "radial_scale": 2.0}))
+    path.write_text(yaml.safe_dump({"wave_function": str(WFN)}))
 
     config = cli["par"](["-c", str(path)])
     assert config == path
     cli["main"](config)
     settings = yaml.safe_load(path.read_text())
-    assert settings == KLD_controller.default_kwargs(wave_function=str(WFN), radial_scale=2.0)
-    assert settings["radial_points"] == 35
+    assert settings == KLD_controller.default_kwargs(wave_function=str(WFN))
+    assert settings["output_file"] == "custom.yaml"
     assert settings["stockholder_weights"] == "<stockholder_weight_file>"
 
 
@@ -121,7 +122,7 @@ def test_template_can_be_read_and_filled_incrementally(tmp_path):
 
     failed = run_cli(tmp_path, "--config", config, "--exe", check=False)
     assert failed.returncode == 2
-    assert "Provide wave_function, stockholder_weights" in failed.stderr
+    assert "Provide wave_function or density_file, stockholder_weights" in failed.stderr
     assert not (tmp_path / settings["output_file"]).exists()
 
     run_cli(tmp_path, "kld", "--wfn", WFN)
@@ -150,7 +151,7 @@ def test_explicit_placeholder_is_preserved_in_another_directory(tmp_path):
     config.write_text(yaml.safe_dump(settings))
     failed = run_cli(tmp_path, "-c", config, check=False)
     assert failed.returncode == 2
-    assert "Provide wave_function, stockholder_weights" in failed.stderr
+    assert "Provide wave_function or density_file, stockholder_weights" in failed.stderr
     assert list(job_dir.iterdir()) == [config]
 
 

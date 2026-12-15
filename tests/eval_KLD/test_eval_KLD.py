@@ -104,7 +104,9 @@ def test_controller_grid_settings_round_trip(tmp_path):
     job = KLD_controller(
         wave_function=str(fixtures / "SP_PBE0_aug-cc-pvtz_h2o.fchk"),
         stockholder_weights=str(fixtures / "solution.json"),
-        radial_points=35, radial_scale=1.5, angular_preset="coarse",
+        grid={"radial": {"scheme": "becke", "points": 35, "scale": 1.5, "rmin": 0,
+                         "quadrature": "gauss-legendre"},
+              "angular": {"scheme": "pruned", "preset": "coarse"}, "rotate": 37},
     )
     job_file = str(tmp_path / "kld.yaml")
     job.write(job_file)

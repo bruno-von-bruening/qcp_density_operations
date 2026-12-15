@@ -1,0 +1,148 @@
+"""Prepare a schema-v1 molecular density checkpoint from a formatted checkpoint."""
+import argparse
+import gzip
+import hashlib
+import importlib.metadata
+import logging
+import lzma
+import pathlib
+import tempfile
+from time import perf_counter
+
+import iodata
+import numpy as np
+import yaml
+
+from .density_eval import DensityEvaluator
+from .grid_settings import MolecularGridSettings, grid_array_hash, grid_config_hash
+
+
+def density_package_metadata(package):
+    # Include the installed Python sources so local edits are reflected in the digest.
+    module = __import__(package)
+    root = pathlib.Path(module.__file__).parent
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*.py")):
+        digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+
+    # Report versions from the running interpreter, including the GBasis distribution name.
+    return dict(package=package, version=module.__version__, source_sha256=digest.hexdigest(),
+                dependencies={name: importlib.metadata.version(name)
+                              for name in ("qc-grid", "qc-iodata", "qc-gbasis")})
+
+
+def grid_arrays(mol, grid):
+    # Keep molecular and atomic quadratures in native HORTON part-gen format.
+    arrays = dict(atnums=mol.atnums, atcorenums=mol.atcorenums, atcoords=mol.atcoords,
+                  points=grid.points, weights=grid.weights, aim_weights=grid.aim_weights,
+                  atom_idxs=grid.indices)
+    for index, atom in enumerate(grid.atgrids):
+        prefix = f"atom{index}/"
+        arrays.update({prefix + "points": atom.points, prefix + "weights": atom.weights,
+                       prefix + "shell_idxs": atom.indices, prefix + "rgrid/points": atom.rgrid.points,
+                       prefix + "rgrid/weights": atom.rgrid.weights})
+    return arrays
+
+
+def write_density_checkpoint(mol, grid, rho, settings, source_hash, evaluator, *, output=None):
+    # Embed both the exact grid and its construction parameters alongside the density.
+    arrays = grid_arrays(mol, grid)
+    hashes = dict(grid_sha256=grid_array_hash(arrays),
+                  grid_config_sha256=grid_config_hash(settings))
+    if source_hash is not None:
+        hashes["fchk_sha256"] = source_hash
+    metadata = dict(schema_version=1, evaluator=evaluator, grid=settings, **hashes)
+    if mol.nelec is not None:
+        arrays["nelec"] = mol.nelec
+    arrays.update(density=rho, cellvecs=np.zeros((0, 3)),
+                  provenance_yaml=yaml.safe_dump(metadata), **hashes)
+
+    # Publish a unique, complete archive in the job directory before partitioning starts.
+    prefix = f"tmp.density-{source_hash[:12]}-" if source_hash else "tmp.density-"
+    with tempfile.NamedTemporaryFile(prefix=prefix, suffix=".partial",
+                                     dir=output.parent if output is not None else pathlib.Path.cwd(), delete=False) as stream:
+        staging = pathlib.Path(stream.name)
+        try:
+            np.savez_compressed(stream, **arrays)
+            stream.close()
+            return staging.replace(output if output is not None else staging.with_suffix(".npz"))
+        finally:
+            staging.unlink(missing_ok=True)
+
+
+def prepare_density_checkpoint(fchk, grid, output, *, block_size=None, max_threads=None, on_first_batch=None):
+    """Write a portable NPZ, calling on_first_batch(completed_points) after the first batch."""
+    path = pathlib.Path(fchk)
+    output = pathlib.Path(output)
+    if path.resolve() == output.resolve():
+        raise ValueError("Output must differ from the input wavefunction")
+    for name, value in (("block_size", block_size), ("max_threads", max_threads)):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 1):
+            raise ValueError(f"{name} must be a positive integer")
+    settings = MolecularGridSettings.model_validate(grid)
+    opener = {".gz": gzip.open, ".xz": lzma.open}.get(path.suffix.lower(), open)
+    digest = hashlib.sha256()
+    # Hash and load the same unpacked snapshot, including for a plain FCHK.
+    with tempfile.TemporaryDirectory() as directory:
+        plain = pathlib.Path(directory) / "source.fchk"
+        with opener(path, "rb") as source, plain.open("wb") as staged:
+            while chunk := source.read(1024 * 1024):
+                digest.update(chunk)
+                staged.write(chunk)
+        mol = iodata.load_one(str(plain))
+    for key in ("post_scf_ao", "post_scf", "scf"):
+        if key in mol.one_rdms:
+            matrix = mol.one_rdms[key]
+            break
+    else:
+        raise ValueError("The wavefunction contains no spin-summed density matrix")
+    quadrature = settings.build(mol, store=True)
+    evaluator = DensityEvaluator(mol, density_matrix=matrix, batch_size=block_size, max_threads=max_threads)
+    actual_block_size = block_count = 0
+
+    def first_batch(completed):
+        nonlocal actual_block_size, block_count
+        actual_block_size = completed
+        block_count = (quadrature.size + completed - 1) // completed
+        if on_first_batch is not None:
+            on_first_batch(completed)
+        else:
+            remaining = quadrature.size - completed
+            eta = (perf_counter() - started) * remaining / completed
+            logging.getLogger(__name__).info(
+                "Estimate after first block (%d blocks remaining), %d/%d density points complete, %.1f s remaining.",
+                block_count - 1, completed, quadrature.size, eta)
+
+    started = perf_counter()
+    density = evaluator.evaluate(quadrature.points, on_first_batch=first_batch)
+    if not np.isfinite(density).all():
+        raise ValueError("Density checkpoint contains nonfinite values")
+    provenance = density_package_metadata("qcp_density_operations")
+    provenance.update(density_matrix=key, block_size=actual_block_size, block_count=block_count)
+    if max_threads is not None:
+        provenance["max_threads"] = int(max_threads)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    return write_density_checkpoint(mol, quadrature, density, settings.model_dump(),
+                                    digest.hexdigest(), provenance, output=output)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fchk", required=True, type=pathlib.Path)
+    parser.add_argument("--grid", required=True, type=pathlib.Path, help="YAML molecular grid settings")
+    parser.add_argument("--output", required=True, type=pathlib.Path)
+    parser.add_argument("--block-size", type=int, help="Points per density batch (default: provider selects)")
+    parser.add_argument("--max-threads", type=int, help="Upper bound on native density evaluation threads")
+    args = parser.parse_args()
+    grid = yaml.safe_load(args.grid.read_text())
+    if isinstance(grid, dict) and set(grid) == {"grid"}:
+        grid = grid["grid"]
+    logging.basicConfig(format="%(message)s")
+    logging.getLogger(__name__).setLevel(logging.INFO)
+    print(prepare_density_checkpoint(args.fchk, grid, args.output, block_size=args.block_size,
+                                     max_threads=args.max_threads))
+
+
+if __name__ == "__main__":
+    main()

@@ -54,8 +54,8 @@ class DensityEvaluator:
         self.max_threads = None if max_threads is None else positive_integer(max_threads, "max_threads")
         self.batch_size = None if batch_size is None else positive_integer(batch_size, "batch_size")
 
-    def evaluate(self, points):
-        """Evaluate ordered points using measured batch and thread defaults."""
+    def evaluate(self, points, *, on_first_batch=None):
+        """Evaluate ordered points and optionally report the first completed batch."""
         points = np.asarray(points)
         if points.ndim != 2 or points.shape[1] != 3:
             raise ValueError("Expected coordinates with shape (N, 3)")
@@ -69,6 +69,9 @@ class DensityEvaluator:
                                                     batch_size=self.batch_size)
             with limit(threads):
                 for start in range(0, len(points), batch):
-                    block = slice(start, start + batch)
+                    stop = min(start + batch, len(points))
+                    block = slice(start, stop)
                     density[block] = evaluate_density(self.density_matrix, self.basis, points[block])
+                    if start == 0 and on_first_batch is not None:
+                        on_first_batch(stop)
         return density

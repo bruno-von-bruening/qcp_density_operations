@@ -1,5 +1,6 @@
+import lzma
 from pathlib import Path
-from shutil import copyfile
+from shutil import copyfile, copyfileobj
 from tempfile import TemporaryDirectory
 from typing import List, Union
 
@@ -12,15 +13,21 @@ from qcp_density_operations.util.fchk_wrapper import hacked_fchk_file
 
 
 @validate_call
-def _load_molecule(filename: pdtc_file) -> IOData:
+def load_molecule(filename: pdtc_file) -> IOData:
     source = Path(filename)
-    if source.suffix.lower() != ".fchk":
+    compressed = source.name.lower().endswith(".fchk.xz")
+    if source.suffix.lower() != ".fchk" and not compressed:
         return load_one(filename)
 
     # The FCHK wrapper creates its working file beside its input.
     with TemporaryDirectory() as directory:
         staged = Path(directory) / source.name
-        copyfile(source, staged)
+        if compressed:
+            staged = staged.with_suffix("")
+            with lzma.open(source) as raw, staged.open("wb") as output:
+                copyfileobj(raw, output)
+        else:
+            copyfile(source, staged)
         fchk = hacked_fchk_file(str(staged))
         try:
             return load_one(fchk.hacked_file)
@@ -43,7 +50,7 @@ class density_grid(DensityOnGrid):
 
     def __init__(self, mol_data: Union[IOData, pdtc_file]):
         if not isinstance(mol_data, IOData):
-            mol_data = _load_molecule(mol_data)
+            mol_data = load_molecule(mol_data)
 
         points, weights = make_integration_grid(mol_data)
         values = evaluate_density(mol_data, points)

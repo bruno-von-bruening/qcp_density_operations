@@ -5,6 +5,8 @@ from typing import Union
 
 from qcp_density_operations.util.import_helper import *
 
+from qcp_global_utils.parser.parser import is_placeholder
+
 import numpy as np
 import yaml
 from grid.atomgrid import AtomGrid
@@ -17,8 +19,11 @@ from qcp_objects.objects.isa import Stockholder_Partitioning
 from qcp_density_operations import pdtc_file, validate_call
 from qcp_density_operations.density_eval.density_eval import evaluate_density, make_molecular_grid
 from qcp_density_operations.eval_KLD.KLD_controller import KLD_controller
-from qcp_density_operations.objects.density_grid import DensityOnGrid, _load_molecule
+from qcp_density_operations.objects.density_grid import DensityOnGrid, load_molecule
 from qcp_density_operations.util.import_helper import myBM
+
+
+from .checkpoint import read_samples
 
 
 class KLDResult(myBM):
@@ -132,9 +137,16 @@ def eval_KLD(
             part = Stockholder_Partitioning(**json.load(solution))
 
     molecule = None
-    if isinstance(dens, str):
+    replay = job is not None and job.density_file is not None and not is_placeholder(job.density_file)
+    if replay:
+        with tracker.timer("load_density_checkpoint"):
+            dens = read_samples(job.density_file, job.source_file, job.grid)
+        centers = np.array([atom.center for atom in dens[0].atgrids])
+        if any(np.min(np.linalg.norm(centers - center, axis=1)) > 1e-8 for center in part.centers):
+            raise ValueError("Checkpoint lacks atom-centered samples for a partition site")
+    elif isinstance(dens, str):
         with tracker.timer("load_molecule"):
-            molecule = _load_molecule(dens)
+            molecule = load_molecule(dens)
         with tracker.timer("build_grid"):
             grid = job.make_grid(molecule) if job is not None else make_molecular_grid(molecule, store=True)
 

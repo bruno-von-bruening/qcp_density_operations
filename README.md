@@ -65,6 +65,18 @@ batch so that a short grid can be distributed across the workers.
 
 ## KLD jobs
 
+Set the molecular quadrature under `grid` in the job YAML. For example:
+
+```yaml
+grid:
+  radial: {scheme: becke, points: 35, scale: 1.5, rmin: 0, quadrature: gauss-legendre}
+  angular: {scheme: pruned, preset: coarse}
+  rotate: 37
+```
+
+Omitting `grid` uses the density quadrature for wavefunction jobs and the stored
+quadrature for checkpoint replay.
+
 This command writes the wave function, stockholder solution, and grid settings to `KLD.yaml`.
 
 ```bash
@@ -76,7 +88,7 @@ Running `qcp_dens_exe.py kld` on its own writes the controller defaults to
 The `wave_function` placeholder is `<fchk_file>` for a Gaussian formatted checkpoint.
 The `stockholder_weights` placeholder is `<stockholder_weight_file>` for the
 stockholder solution JSON. Quote placeholders passed on the command line, as in
-`--wfn '<fchk_file>'`. Fill in both file paths before executing.
+`--wfn '<fchk_file>'`. Supply the stockholder solution and either the FCHK or a density checkpoint before executing.
 Job keywords and command-line options accept either case.
 
 Use `-c` or `--config` to load the saved job directly. Add `--exc` to run it.
@@ -90,6 +102,9 @@ configuration is loaded. You can also add `--exc` to the first command to create
 and run the job together. Relative paths in the YAML resolve from its directory,
 including the default result file `RESULTS_KLD.yaml`.
 
+
+For HORTON checkpoint replay, use `--density-file samples.npz --part solution.json`.
+The FCHK is optional for replay.
 
 # Installations
 
