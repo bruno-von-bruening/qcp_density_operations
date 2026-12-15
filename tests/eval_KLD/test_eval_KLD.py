@@ -152,14 +152,14 @@ def test_eval_kld_subtracts_radial_kld_of_spherical_average(partition):
     assert result.kld_locals[0] - result.kld_anisotropic[0] == pytest.approx(expected_radial)
 
 
-def test_eval_kld_detects_inconsistent_partition(partition, dens, monkeypatch):
-    partition_weights = Stockholder_Partitioning.partition_weights
-    monkeypatch.setattr(
-        Stockholder_Partitioning, "partition_weights",
-        lambda self, points: 0.5 * partition_weights(self, points),
-    )
+def test_eval_kld_detects_inconsistent_partition(partition, dens):
+    class InconsistentPartition(Stockholder_Partitioning):
+        def partition_weights(self, points):
+            return 0.5 * super().partition_weights(points)
+
+    custom = InconsistentPartition(**partition.model_dump())
     with pytest.raises(ValueError, match="Sum of local KLDs"):
-        eval_KLD(partition, dens)
+        eval_KLD(custom, dens)
 
 
 @pytest.mark.parametrize("field", ["values", "weights"])
@@ -168,3 +168,97 @@ def test_eval_kld_requires_a_value_and_weight_per_point(partition, dens, field):
 
     with pytest.raises(ValueError, match="per grid point"):
         eval_KLD(partition, dens)
+
+
+@pytest.mark.parametrize("threads, workers", [(1, 1), (4, 1), (4, 2), (4, 4)])
+def test_native_multitile_kld_matches_numpy(partition, monkeypatch, threads, workers):
+    from importlib import import_module
+
+    module = import_module("qcp_density_operations.eval_KLD.eval_KLD")
+    monkeypatch.setattr(module, "_TILE_POINTS", 17)
+    rng = np.random.default_rng(42)
+    points = rng.normal(size=(123, 3))
+    weights = rng.uniform(size=len(points))
+    trial = partition.promolecule(points)
+    reference = trial * rng.uniform(0.2, 2, len(points))
+    reference[::9] = 0
+    active = reference > 0
+    terms = weights[active] * reference[active] * np.log(reference[active] / trial[active])
+    fractions = partition.partition_weights(points[active])
+    result = eval_KLD(partition, (Grid(points, weights), reference), threads=threads, workers=workers)
+    np.testing.assert_allclose(result.kld_global, terms.sum(), atol=1e-13)
+    np.testing.assert_allclose(result.kld_locals, terms @ fractions, atol=1e-13)
+
+def test_positive_gaussian_tail_contributes_to_all_klds(partition):
+    # Coincident analytic sites give exact weights 1/4 and 3/4, even when
+    # both fitted densities round to zero at r=40. The reference is positive.
+    from qcp_density_operations.eval_KLD.gaussian_fit import GaussianFit
+
+    partition.centers = [(0., 0., 0.)] * 2
+    radii = np.array([1., 40.])
+    atom = AtomGrid(OneDGrid(radii, np.array([0.2, 0.4])), degrees=[11])
+    r2 = np.sum(atom.points**2, axis=1)
+    ref = np.exp(-r2 / 4)
+    trial, logs, fractions = GaussianFit.from_partition(partition).samples(atom.points, ref)
+    assert np.all(trial[r2 > 100] == 0)
+    np.testing.assert_allclose(logs, np.log(2.) * (1 - r2), atol=1e-12)
+    np.testing.assert_allclose(fractions[:, 0], 0.25, atol=1e-12)
+    np.testing.assert_allclose(fractions.sum(axis=1), 1., atol=1e-14)
+    # Put the tail on its own shell so its contribution is visible directly.
+    outer = AtomGrid(OneDGrid(radii[1:], np.array([0.4])), degrees=[11])
+    rho = np.full(outer.size, np.exp(-400.))
+    result = eval_KLD(partition, (outer, rho))
+    expected = 4 * np.pi * 40**2 * 0.4 * rho[0] * (-400 - np.log(2.) * (1 - 1600))
+    np.testing.assert_allclose(result.kld_global, expected, rtol=1e-12, atol=0)
+    np.testing.assert_allclose(result.kld_locals, expected * np.array([0.25, 0.75]), rtol=1e-12, atol=0)
+    np.testing.assert_allclose(result.kld_anisotropic, 0, atol=expected * 1e-11)
+
+
+def test_fused_quadratic_tile_matches_reference(partition):
+    from qcp_density_operations.eval_KLD.kernel import gaussian_tile
+    from qcp_density_operations.eval_KLD.gaussian_fit import GaussianFit
+
+    # Include dyadic and unrelated scales, contracted primitives and two sites.
+    site = radial_atomic_basis(exponent_scales=[[0.5, 1.0], [2.0, 3.7]],
+                              exponent_orders=[[2., 2.], [2., 2.]],
+                              normalizations=[[0.3, 2.2], [0.8, 1.3]],
+                              coefficients=[0.7, 0.01])
+    partition.basis_expansions = [site, partition.basis_expansions[1]]
+    native = GaussianFit.from_partition(partition)
+    x = np.linspace(0, 55, 903)
+    points = np.column_stack((x, x * 0.1, x * 0.05))
+    rho = np.exp(-x**2 / 8)
+    rho[::11] = 0
+    weights = np.cos(x)
+    owner = 2
+    trial, logs, fractions = native.samples(points, rho)
+    active = rho > 0
+    terms = weights[active] * rho[active] * (np.log(rho[active]) - logs[active])
+    expected_retained = np.zeros(len(x))
+    expected_retained[active] = rho[active] * fractions[:, owner-1]
+    for threads in (1, 4):
+        retained = np.empty(len(rho))
+        total, locals_, integral = gaussian_tile(
+            points, rho, weights, owner, retained, native.centers, native.quadratic, threads)
+        np.testing.assert_allclose(total, terms.sum(), atol=1e-12)
+        np.testing.assert_allclose(locals_, terms @ fractions, atol=1e-12)
+        np.testing.assert_allclose(integral, weights @ trial, atol=1e-12)
+        np.testing.assert_allclose(retained, expected_retained, rtol=5e-13, atol=1e-320)
+
+
+def test_atom_stream_matches_reference_with_reordered_centers(partition, monkeypatch):
+    from grid.molgrid import MolGrid
+    from importlib import import_module
+
+    module = import_module("qcp_density_operations.eval_KLD.eval_KLD")
+    radial = OneDGrid(np.array([0.3, 0.9, 1.5]), np.array([0.2, 0.4, 0.25]))
+    atoms = [AtomGrid(radial, degrees=[7], center=np.array(c)) for c in reversed(partition.centers)]
+    grid = MolGrid(np.array([1, 1]), atoms, np.full(sum(a.size for a in atoms), 0.5), store=True)
+    rho = partition.promolecule(grid.points) * (1.1 + 0.05 * grid.points[:, 2])
+    rho[::7] = 0
+    monkeypatch.setattr(module, "_TILE_POINTS", 17)
+    result = eval_KLD(partition, (grid, rho), threads=4, workers=2)
+    monkeypatch.setattr(module, "_atomic_blocks", lambda part, grid: None)
+    expected = eval_KLD(partition, (grid, rho))
+    for key in ("kld_global", "kld_locals", "kld_anisotropic"):
+        np.testing.assert_allclose(getattr(result, key), getattr(expected, key), atol=1e-13)

@@ -102,6 +102,10 @@ def load_controller(path, *, keyword=None, arguments=(), execute=False):
     if str(saved.get("job", keyword)).upper() != keyword:
         raise ValueError(f"Requested job {keyword} conflicts with job {saved['job']!r} in {path}.")
     defaults = job.CONTROLLER.default_kwargs()
+    for key in tuple(overrides):
+        if "." in key:
+            section, field = key.split(".", 1)
+            overrides.setdefault(section, dict(saved.get(section) or {}))[field] = overrides.pop(key)
     with chdir(path.parent):
         conf = job.CONTROLLER.model_validate({
             **defaults, **saved, **overrides, "job": keyword, "directory": str(path.parent), "filename": path.name,

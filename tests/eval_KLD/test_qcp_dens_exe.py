@@ -35,6 +35,10 @@ def test_exc_configures_and_executes_water_job(tmp_path):
     data = yaml.safe_load((tmp_path / settings["output_file"]).read_text())
     result = KLDResult.model_validate(data)
     assert result.kld_global == pytest.approx(0.0375433646111711, rel=1e-7)
+    from qcp_global_utils.shell_processes.resource_report import ProcessResourceUsage
+    assert ProcessResourceUsage.model_validate(result.resource_usage).model_dump() == result.resource_usage
+    assert result.resource_usage["peak_rss_bytes"] > 0
+    assert result.resource_usage["wall_seconds"] > 0
 
 
 def test_configure_then_execute_from_yaml(tmp_path):
@@ -177,3 +181,13 @@ def test_central_commands_are_listed_and_have_help(tmp_path, keyword, option):
     assert keyword in run_cli(tmp_path, "--help").stdout
     assert option in run_cli(tmp_path, keyword.lower(), "--help").stdout
     assert not list(tmp_path.iterdir())
+
+
+def test_hardware_and_kernel_overrides_roundtrip(tmp_path):
+    run_cli(tmp_path, "kld", "--threads", "4", "--workers", "2", "--tile-size", "512",
+            "--memory-limit", "8g")
+    run_cli(tmp_path, "kld", "--threads", "6")
+    settings = yaml.safe_load((tmp_path / "KLD.yaml").read_text())
+    assert settings["hardware_setup"] == {"num_threads": 6, "memory_limit": "8G"}
+    assert settings["kernel_settings"]["workers"] == 2
+    assert settings["kernel_settings"]["tile_size"] == 512

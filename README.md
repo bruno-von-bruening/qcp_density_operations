@@ -104,7 +104,25 @@ including the default result file `RESULTS_KLD.yaml`.
 
 
 For HORTON checkpoint replay, use `--density-file samples.npz --part solution.json`.
-The FCHK is optional for replay.
+The FCHK is optional for replay. KLD accepts hardware and kernel settings in the job YAML.
+
+```yaml
+hardware_setup:
+  num_threads: 4
+  memory_limit: 8G
+kernel_settings:
+  workers: 2
+  tile_size: 8192
+  density_block_size: null
+```
+
+The example runs two concurrent tile workers with up to two OpenMP threads per
+worker. With workers omitted, KLD assigns one worker per available thread and
+tile. Set workers to one to give OpenMP the entire budget. The default thread
+budget comes from `OMP_NUM_THREADS`, falling back to one. The optional memory
+limit applies to the calculation and its workers through the qcp_global_utils
+systemd user scope. Omit it to run uncapped. CLI overrides include `--threads`,
+`--workers`, `--tile-size`, `--density-block-size` and `--memory-limit`.
 
 # Installations
 

@@ -1,9 +1,33 @@
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from qcp_global_utils.parser.parser import is_placeholder
 
 from qcp_density_operations.controller.base_controller import InputFile, density_eval_controller
+
+
+ThreadCount = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
+
+
+class HardwareSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    num_threads: ThreadCount | None = None
+    memory_limit: str | None = None
+
+    @field_validator("memory_limit", mode="before")
+    @classmethod
+    def normalize_limit(cls, value):
+        if value is None:
+            return None
+        from qcp_global_utils.shell_processes.memory_scope import validate_memory_limit
+        return validate_memory_limit(value)
+
+
+class KernelSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    workers: ThreadCount | None = None
+    tile_size: ThreadCount = 8192
+    density_block_size: ThreadCount | None = None
 
 
 class KLD_controller(density_eval_controller):
@@ -19,6 +43,9 @@ class KLD_controller(density_eval_controller):
         description="FCHK for density evaluation or optional source verification during checkpoint replay",
     )
     density_file: InputFile | None = Field(None, description="HORTON density checkpoint (.npz)")
+
+    hardware_setup: HardwareSettings = HardwareSettings()
+    kernel_settings: KernelSettings = KernelSettings()
 
     output_file: str = "RESULTS_KLD.yaml"
 
