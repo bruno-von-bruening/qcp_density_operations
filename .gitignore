@@ -23,3 +23,9 @@ results.yaml
 /timer.dat
 
 sandbox/
+
+# Generated Fortran modules
+/lib/*.mod
+
+# ESP test output
+/tests/test_esp/H2_HF_STO-3G_mapsurf.json
