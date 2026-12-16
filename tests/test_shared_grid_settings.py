@@ -6,7 +6,7 @@ import pytest
 import yaml
 from grid import AtomGrid, BeckeRTransform, BeckeWeights, GaussChebyshev, GaussLegendre, MolGrid
 
-from qcp_density_operations.grid_settings import MolecularGridSettings
+from qcp_density_operations.grid_settings import MolecularGridSettings, grid_config_hash
 
 
 @pytest.fixture
@@ -77,3 +77,12 @@ def test_molecule_build_and_validation(molecule):
         settings.check_grid(grid, molecule)
     with pytest.raises(ValueError, match="separately"):
         settings.build(molecule.atnums, molecule.atcoords, mol=molecule)
+
+def test_named_angular_default_and_rotation_seed():
+    angular = {"scheme": "pruned", "preset": "insane"}
+    default = MolecularGridSettings(angular=angular, rotate=37)
+    explicit = MolecularGridSettings(angular={**angular, "max_points": "default"}, rotate_seed=37)
+    assert explicit.model_dump() == default.model_dump()
+    assert grid_config_hash(explicit) == grid_config_hash(default)
+    with pytest.raises(ValueError, match="Conflicting rotate"):
+        MolecularGridSettings(rotate=1, rotate_seed=37)

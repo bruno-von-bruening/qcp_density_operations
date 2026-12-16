@@ -13,7 +13,7 @@ from grid import (
     GaussChebyshev, GaussLegendre, MolGrid, OneDGrid, UniformInteger,
 )
 from grid.angular import LEBEDEV_DEGREES, LEBEDEV_NPOINTS
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class GridParameters(BaseModel):
@@ -118,6 +118,11 @@ class PrunedAngular(GridParameters):
     ] = "ultrafine"
     max_points: ShellSize | None = None
 
+    @field_validator("max_points", mode="before")
+    @classmethod
+    def use_default_cap(cls, value):
+        return None if value == "default" else value
+
     def shell_sizes(self, atnum, radii):
         table = files("grid.data.prune_grid").joinpath(f"prune_grid_{self.preset}.npz")
         with table.open("rb") as stream, np.load(stream) as data:
@@ -149,6 +154,18 @@ class MolecularGridSettings(GridParameters):
     rotate: Annotated[int, Field(ge=0)] = 0
     becke_order: Annotated[int, Field(gt=0)] = 3
     becke_radii: dict[int, Positive] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_rotate_seed(cls, value):
+        # Keep the serialized key stable for existing grid and checkpoint hashes.
+        if isinstance(value, dict) and "rotate_seed" in value:
+            value = dict(value)
+            seed = value.pop("rotate_seed")
+            if "rotate" in value and value["rotate"] != seed:
+                raise ValueError("Conflicting rotate and rotate_seed values")
+            value["rotate"] = seed
+        return value
 
     @classmethod
     def density_defaults(cls):
