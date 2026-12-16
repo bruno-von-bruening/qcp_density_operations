@@ -240,9 +240,10 @@ git config --local core.hooksPath .githooks
 ```
 
 Pre-commit checks staged whitespace and imports the checkout's Python modules
-in the `qcp_dens` Conda environment. It stages refreshed
-recipe pins when the installed `qcp_global_utils` and `qcp_objects` builds
-have clean Git revisions. Stage any changes to the recipe before committing.
+in the `qcp_dens` Conda environment. It stages refreshed recipe pins in the
+current commit or amend. If an installed QCP dependency is dirty or lacks a
+recorded Git revision, the hook blocks the commit until you reinstall a clean Git
+build. Stage any changes to the recipe before committing.
 
 Pre-push removes any existing `test_qcp_dens` environment and recreates it from
 the committed Conda recipe for each distinct commit being pushed. It installs
