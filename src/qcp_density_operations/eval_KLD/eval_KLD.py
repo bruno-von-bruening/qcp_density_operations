@@ -7,7 +7,6 @@ from pathlib import Path
 from time import perf_counter
 from typing import Any, Union
 
-from qcp_density_operations.util.import_helper import *
 from qcp_global_utils.parser.parser import is_placeholder
 from qcp_global_utils.shell_processes.process_resources import monitor_process_resources
 from qcp_global_utils.shell_processes.resource_report import ProcessResourceUsage
@@ -17,11 +16,11 @@ import yaml
 from grid.atomgrid import AtomGrid
 from grid.basegrid import Grid
 from grid.molgrid import MolGrid
-from pydantic import Field, FiniteFloat
+from pydantic import Field, FiniteFloat, validate_call
 from qcp_global_utils.information.tracker import Tracker
 from qcp_objects.objects.isa import Stockholder_Partitioning
 
-from qcp_density_operations import pdtc_file, validate_call
+from qcp_global_utils.pydantic.pydantic import pdtc_file
 from qcp_density_operations.density_eval import DensityEvaluator
 from qcp_density_operations.grid_settings import MolecularGridSettings
 from qcp_density_operations.eval_KLD.KLD_controller import KLD_controller, ThreadCount
@@ -203,7 +202,7 @@ def _native_integrals(part, grid, reference, fit, blocks, tile_size, threads, wo
     return total, locals_, trial, radials, radial_seconds
 
 
-@validate_call
+@validate_call(config={"arbitrary_types_allowed": True})
 def eval_KLD(
     part: Union[KLD_controller, Stockholder_Partitioning, pdtc_file],
     dens: Union[DensityOnGrid, tuple[Grid, Union[np.ndarray, list[float]]], pdtc_file, None] = None,

@@ -6,14 +6,15 @@ from typing import List, Union
 
 from iodata import IOData, load_one
 
-from qcp_density_operations import pdtc_file, validate_call
+from pydantic import validate_call
+from qcp_global_utils.pydantic.pydantic import pdtc_file
 from qcp_density_operations.density_eval import DensityEvaluator
 from qcp_density_operations.grid_settings import MolecularGridSettings
 from qcp_density_operations.objects.integration_grid import integration_grid
 from qcp_density_operations.util.fchk_wrapper import hacked_fchk_file
 
 
-@validate_call
+@validate_call(config={"arbitrary_types_allowed": True})
 def load_molecule(filename: pdtc_file) -> IOData:
     source = Path(filename)
     compressed = source.name.lower().endswith(".fchk.xz")

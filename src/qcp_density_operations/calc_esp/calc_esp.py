@@ -1,6 +1,11 @@
+import copy
+import json
+import os
 from pathlib import Path
 
-from . import *
+import yaml
+from pydantic import validate_call
+from qcp_global_utils.pydantic.pydantic import pdtc_file, pdtc_ndarray
 from qcp_global_utils.environment.file_handling import temporary_file
 from qcp_objects.objects.grids import interaction_map
 from .driver import ESP_driver
@@ -19,7 +24,7 @@ def make_grid_object(inp, surface_values, energy_units, charge_violation):
 
 @validate_call
 def calc_esp(
-    fchk_file: pdtc_file|List[pdtc_file],input:pdtc_file|List[pdtc_file],
+    fchk_file: pdtc_file, input: pdtc_file | list[pdtc_file],
     charge_thres=1.e-4,
     do_plot=False, drop=True, output_name=None, *, settings: ESPKernelSettings = ESPKernelSettings(),
     read_grid: Path | None = None, write_grid: Path | None = None,
@@ -62,7 +67,7 @@ def calc_esp(
             tracker.add_period(print=True)
 
             # Convert energy
-            @validate_call
+            @validate_call(config={"arbitrary_types_allowed": True})
             def convert_energy(esp: pdtc_ndarray, energy_units='kJ/mol'):
                 if energy_units.lower() in ['kj/mol']:
                     au_in_kjmol=2625.5002

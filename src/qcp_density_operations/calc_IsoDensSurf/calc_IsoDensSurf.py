@@ -1,17 +1,18 @@
-
-from . import *
-import numpy as np #, pandas as pd
-import os,sys,re,copy, time #log,copy
-import shutil, glob, json
+import json
+import os
+import time
 from functools import partial
 
-from iodata import load_one
-from gbasis.wrappers import from_iodata
+import numpy as np
 from gbasis.evals.density import evaluate_density as gbasis_eval_dens
+from gbasis.wrappers import from_iodata
+from iodata import load_one
+from pydantic import validate_call
+from qcp_global_utils.pydantic.pydantic import pdtc_file
 from skimage import measure
 
-#sys.path.insert(1, os.environ['SCR'])
-#import modules.mod_utils as m_util
+from qcp_density_operations.util.environment import my_list_float
+
 
 def generate_grid(coordinates, grid_space=0.1, margin_size=5):
     """ Takes data of molecules """
@@ -70,7 +71,6 @@ def drop_surface(mol_data, verts, faces, grid_spacing, iso_dens_val, file_name=N
     if isinstance(fchk_file, type(None)):
         raise Exception()
     # Get multiplicity
-    #fchk_file=m_util.process_file(fchk_file)
     with open(fchk_file,'r') as rd:
         lines=rd.readlines()
         results=[ i for i,l in enumerate(lines) if l.startswith('Multiplicity')]
@@ -224,9 +224,6 @@ def IsoDensSurf(
 
 
     # Molecule data
-    #fchk_file=m_util.process_file(fchk_file) # in case symlink etc.
-    # from qcp_density_operations.util.environment import temporary_file
-    # tmp_fchk=temporary_file(fchk_file, copy=True)
     from qcp_density_operations.util.fchk_wrapper import hacked_fchk_file
     fchk=hacked_fchk_file(fchk_file)
 
@@ -299,13 +296,11 @@ def IsoDensSurf(
                     results=drop_data(results, output_name, mol_data, real_verts_coor, faces, grid_dens, isod, fchk_file)
         with open('results.json','w') as wr:        
             json.dump(results, wr)
-        #tmp_fchk.remove_tmp()
         print(f"Took {time.time()-start} seconds")
 
         return real_verts_coor, faces
     except Exception as ex:
         print(f"Catched extension, deleting temporary_file")
-        # tmp_fchk.remove_tmp()
         raise Exception(f"Error: {ex}")
     finally:
         fchk.clean()
