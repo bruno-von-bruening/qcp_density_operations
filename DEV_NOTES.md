@@ -18,9 +18,9 @@ four-thread pool. Both integrals agreed to floating-point precision.
 For grids of this size, keep the stock integration call and focus
 parallelization work on density evaluation.
 
-## Visibility of EXPORT_ENVO
+## Visibility of EXPORT
 
-`qcp_dens_exe.py EXPORT_ENVO` is a developer command for maintaining Conda
+`qcp_dens EXPORT` is a developer command for maintaining Conda
 recipes. Keep it listed in the general CLI help for now. A future release could
 hide it from that listing while keeping it callable by name.
 

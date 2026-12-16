@@ -1,4 +1,3 @@
-import runpy
 import shlex
 import subprocess
 import sys
@@ -7,25 +6,24 @@ from pathlib import Path
 import pytest
 import yaml
 
-from qcp_density_operations import __version__
+from qcp_density_operations import __version__, cli
 from qcp_density_operations.eval_KLD.KLD_controller import KLD_controller
 from qcp_density_operations.eval_KLD.eval_KLD import KLDResult
 
 
 FIXTURES = Path(__file__).resolve().parent
-SCRIPT = FIXTURES.parents[1] / "bin" / "qcp_dens_exe.py"
 WFN = FIXTURES / "SP_PBE0_aug-cc-pvtz_h2o.fchk"
 PART = FIXTURES / "solution.json"
 
 
 def run_cli(cwd, *args, check=True):
     return subprocess.run(
-        [sys.executable, SCRIPT, *args], cwd=cwd, text=True, capture_output=True, check=check
+        [sys.executable, "-m", "qcp_density_operations", *args], cwd=cwd, text=True, capture_output=True, check=check
     )
 
 
-def test_exc_configures_and_executes_water_job(tmp_path):
-    run_cli(tmp_path, "kld", "--WFN", WFN, f"--Part={PART}", "--EXC")
+def test_execute_configures_and_executes_water_job(tmp_path):
+    run_cli(tmp_path, "kld", "--wfn", WFN, f"--part={PART}", "--execute")
 
     settings = yaml.safe_load((tmp_path / "KLD.yaml").read_text())
     assert settings["job"] == "KLD"
@@ -74,45 +72,49 @@ def test_no_arguments_lists_job_keywords(tmp_path):
 
 @pytest.mark.parametrize("relative_path", ["KLD.yaml", "jobs/draft job.yaml", "../draft job.yaml"])
 def test_par_returns_controller_and_main_writes_template(tmp_path, capsys, monkeypatch, relative_path):
-    cli = runpy.run_path(str(SCRIPT))
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.chdir(work)
     path = (work / relative_path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
-    conf = cli["par"](["KLD", "-c", str(path)])
+    conf = cli.par(["KLD", "-c", str(path)])
     assert isinstance(conf, KLD_controller)
     assert Path(conf.file_path) == path
     assert not path.exists()
 
-    cli["main"](conf)
+    cli.run_job(conf)
     assert yaml.safe_load(path.read_text()) == KLD_controller.example()
     output = capsys.readouterr().out.splitlines()
     assert f"Wrote configuration to {relative_path}" in output
-    assert f"To execute this job, run qcp_dens_exe.py -c {shlex.quote(relative_path)} --exe" in output
+    assert f"To execute this job, run qcp_dens -c {shlex.quote(relative_path)} --execute" in output
 
 
 def test_main_loads_partial_yaml_using_controller_defaults(tmp_path, monkeypatch):
-    cli = runpy.run_path(str(SCRIPT))
     monkeypatch.setattr(KLD_controller, "__default_values__", {"output_file": "custom.yaml"})
     path = tmp_path / "job.yaml"
-    path.write_text(yaml.safe_dump({"wave_function": str(WFN)}))
+    path.write_text(yaml.safe_dump({"job": "KLD", "wave_function": str(WFN)}))
 
-    config = cli["par"](["-c", str(path)])
+    config = cli.par(["-c", str(path)])
     assert config == path
-    cli["main"](config)
+    cli.run_job(config)
     settings = yaml.safe_load(path.read_text())
     assert settings == KLD_controller.default_kwargs(wave_function=str(WFN))
     assert settings["output_file"] == "custom.yaml"
     assert settings["stockholder_weights"] == "<stockholder_weight_file>"
 
 
+def test_saved_config_requires_a_job(tmp_path):
+    path = tmp_path / "job.yaml"
+    path.write_text("execute: false\n")
+    with pytest.raises(ValueError, match="Missing job"):
+        cli.run_job(path)
+
+
 def test_main_selects_controller_from_yaml_job(tmp_path):
-    cli = runpy.run_path(str(SCRIPT))
     path = tmp_path / "job.yaml"
     path.write_text("job: unsupported\n")
     with pytest.raises(ValueError, match="Unknown job 'unsupported'"):
-        cli["main"](str(path))
+        cli.run_job(str(path))
     assert path.read_text() == "job: unsupported\n"
 
 
@@ -124,7 +126,7 @@ def test_template_can_be_read_and_filled_incrementally(tmp_path):
     assert settings["wave_function"] == "<fchk_file>"
     assert settings["stockholder_weights"] == "<stockholder_weight_file>"
 
-    failed = run_cli(tmp_path, "--config", config, "--exe", check=False)
+    failed = run_cli(tmp_path, "--config", config, "--execute", check=False)
     assert failed.returncode == 2
     assert "Provide wave_function or density_file, stockholder_weights" in failed.stderr
     assert not (tmp_path / settings["output_file"]).exists()
@@ -166,7 +168,7 @@ def test_rejects_unknown_job_or_missing_files(tmp_path, args):
     assert not list(tmp_path.iterdir())
 
 
-@pytest.mark.parametrize("keyword", [[], ["KLD"], ["isodens"], ["ESP"], ["mul_esp"], ["export_envo"]])
+@pytest.mark.parametrize("keyword", [[], ["KLD"], ["isodens"], ["ESP"], ["mul_esp"], ["export"]])
 def test_version_reports_package_and_version(tmp_path, keyword):
     result = run_cli(tmp_path, *keyword, "--version")
     assert result.stdout.strip() == f"qcp_density_operations {__version__}"
@@ -175,7 +177,7 @@ def test_version_reports_package_and_version(tmp_path, keyword):
 
 @pytest.mark.parametrize("keyword, option", [
     ("ISODENS", "--iso_dens"), ("ESP", "--surf"),
-    ("MUL_ESP", "--mom"), ("EXPORT_ENVO", "--env-file"),
+    ("MUL_ESP", "--mom"), ("EXPORT", "--env-file"),
 ])
 def test_central_commands_are_listed_and_have_help(tmp_path, keyword, option):
     assert keyword in run_cli(tmp_path, "--help").stdout

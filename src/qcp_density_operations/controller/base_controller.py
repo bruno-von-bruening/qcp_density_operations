@@ -27,5 +27,5 @@ class density_eval_controller(controller_model, validate_assignment=True):
         controller_model.make_placeholder("fchk_file"),
         description="Gaussian formatted checkpoint (.fchk) file containing the wave function",
     )
-    execute: bool = Field(False, description="Execute the configured job when invoked by qcp_dens_exe.py")
+    execute: bool = Field(False, description="Execute the configured job when invoked by qcp_dens")
     grid: MolecularGridSettings | None = None

@@ -18,5 +18,5 @@ dependencies:
     - qc-iodata
     - qc-gbasis
     - qc-grid==0.0.9
-    - git+ssh://git@github.com/bruno-von-bruening/qcp_global_utils.git@db163574a
     - git+ssh://git@github.com/bruno-von-bruening/qcp_objects.git@d00fe3067516c3d1da24566a259f0fc5846a8071
+    - git+ssh://git@github.com/bruno-von-bruening/qcp_global_utils.git@5b5b22368

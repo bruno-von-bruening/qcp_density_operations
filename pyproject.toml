@@ -10,8 +10,8 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 
-[tool.setuptools]
-script-files = ["bin/qcp_dens_exe.py"]
+[project.scripts]
+qcp_dens = "qcp_density_operations.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,4 +1,5 @@
-#!/usr/bin/env python
+"""Command-line interface for QCP density operations."""
+
 import argparse
 import os
 import shlex
@@ -17,18 +18,11 @@ from qcp_density_operations.eval_KLD import cli as kld
 JOBS = {"KLD": kld}
 
 
-def _normalize_option(arg):
-    if not arg.startswith("-"):
-        return arg
-    option, equals, value = arg.partition("=")
-    return option.lower() + equals + value
-
-
 def common_options():
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, argument_default=argparse.SUPPRESS)
     add_version_option(parser)
     parser.add_argument("-c", "--config", type=Path, help="YAML configuration file")
-    parser.add_argument("--exe", "--exc", "--execute", dest="execute", action="store_true", help="Execute this job once")
+    parser.add_argument("--execute", action="store_true", help="Execute this job once")
     return parser
 
 
@@ -36,7 +30,7 @@ def par(argv=None) -> density_eval_controller | Path:
     """Select the keyword and pass its remaining arguments to the job parser."""
     argv = sys.argv[1:] if argv is None else argv
     common = common_options()
-    flags, remaining = common.parse_known_args([_normalize_option(arg) for arg in argv])
+    flags, remaining = common.parse_known_args(argv)
     path = getattr(flags, "config", None)
     execute = getattr(flags, "execute", False)
     keyword = remaining.pop(0).upper() if remaining and not remaining[0].startswith("-") else None
@@ -47,7 +41,7 @@ def par(argv=None) -> density_eval_controller | Path:
             *(f"  {name:<12} {job.DESCRIPTION}" for name, job in JOBS.items()),
         ])
         parser = argparse.ArgumentParser(
-            parents=[common], usage="%(prog)s JOB [options] | %(prog)s -c FILE [options]",
+            prog="qcp_dens", parents=[common], usage="%(prog)s JOB [options] | %(prog)s -c FILE [options]",
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog=f"Available job keywords\n{descriptions}\n\nUse JOB --help for job-specific options.",
         )
@@ -80,7 +74,7 @@ def parse_job_options(keyword, job, arguments, directory):
         return value if is_placeholder(value) else os.path.relpath(value, directory)
 
     parser = argparse.ArgumentParser(
-        prog=f"qcp_dens_exe.py {keyword}", description=job.DESCRIPTION, parents=[common_options()],
+        prog=f"qcp_dens {keyword}", description=job.DESCRIPTION, parents=[common_options()],
         allow_abbrev=False, argument_default=argparse.SUPPRESS,
     )
     job.add_arguments(parser, input_path)
@@ -93,7 +87,9 @@ def load_controller(path, *, keyword=None, arguments=(), execute=False):
     saved = None
     if keyword is None:
         saved = read_config(path)
-        keyword = str(saved.get("job", "KLD"))  # Legacy KLD files omit the keyword.
+        if "job" not in saved:
+            raise ValueError(f"Missing job keyword in {path}")
+        keyword = str(saved["job"])
     job = job_definition(keyword)
     keyword = keyword.upper()
     overrides = parse_job_options(keyword, job, arguments, path.parent) if arguments else {}
@@ -118,7 +114,7 @@ def load_controller(path, *, keyword=None, arguments=(), execute=False):
     return conf
 
 
-def main(config: density_eval_controller | str | Path):
+def run_job(config: density_eval_controller | str | Path):
     """Load a saved job or write a controller, then execute it when requested."""
     if isinstance(config, (str, Path)):
         config = load_controller(config)
@@ -131,20 +127,22 @@ def main(config: density_eval_controller | str | Path):
         if config.execute or config._execute_once:
             job_definition(config.job).execute(config)
         else:
-            print(f"To execute this job, run qcp_dens_exe.py -c {shlex.quote(display_path)} --exe")
+            print(f"To execute this job, run qcp_dens -c {shlex.quote(display_path)} --execute")
 
 
 def run(argv):
     """Dispatch a leading command keyword, or load a configured job."""
     if argv and argv[0].upper() in COMMANDS:
-        COMMANDS[argv[0].upper()]([_normalize_option(arg) for arg in argv[1:]])
+        COMMANDS[argv[0].upper()](argv[1:])
     else:
-        main(par(argv))
+        run_job(par(argv))
 
 
-if __name__ == "__main__":
+def main(argv=None):
+    """Run the installed command and return its exit status."""
     try:
-        run(sys.argv[1:])
+        run(sys.argv[1:] if argv is None else argv)
     except (OSError, ValueError, yaml.YAMLError) as error:
-        print(f"{Path(sys.argv[0]).name}: error: {error}", file=sys.stderr)
-        sys.exit(2)
+        print(f"qcp_dens: error: {error}", file=sys.stderr)
+        return 2
+    return 0

@@ -1,4 +1,4 @@
-"""Immediate commands available through qcp_dens_exe.py."""
+"""Immediate commands available through qcp_dens."""
 
 import argparse
 
@@ -10,7 +10,7 @@ def add_version_option(parser):
 
 
 def command_parser(keyword, description):
-    parser = argparse.ArgumentParser(prog=f"qcp_dens_exe.py {keyword}", description=description)
+    parser = argparse.ArgumentParser(prog=f"qcp_dens {keyword}", description=description, allow_abbrev=False)
     add_version_option(parser)
     return parser
 
@@ -81,36 +81,19 @@ def mul_esp(argv):
     parser.add_argument("-o", "--ofile", help="Output map filename")
     args = parser.parse_args(argv)
 
-    from qcp_objects.exe.compute_dmp_esp import main
+    from qcp_objects.operations.calculate_esp_dmp import calculate_esp_dmp
 
-    main(args.grid, args.mom, args.ranks, ofile=args.ofile)
-
-
-def export_envo(argv):
-    """Export package versions or update a conda environment recipe."""
-    from inspect import signature
-    from qcp_versioning.package_docu import export_clone_script, main
-
-    parser = command_parser("EXPORT_ENVO", export_envo.__doc__)
-    parser.add_argument("-f", "--env-file", help="Conda environment recipe")
-    parser.add_argument("-n", "--no-update", action="store_true", help="Skip the version update")
-    parser.add_argument("-t", "--test", action="store_true", help="Test the conda environment")
-    parser.add_argument("--prepare_clone", action="store_true", help="Write a repository clone script")
-    parser.add_argument("--diff", action="store_true", help="Open the updated recipe in vimdiff")
-    # Older qcp_versioning releases only support writing an updated copy.
-    if "in_place" in signature(main).parameters:
-        parser.add_argument("--in-place", action="store_true", help="Update the supplied recipe in place")
-    args = parser.parse_args(argv)
-    extra = {}
-    if getattr(args, "in_place", False):
-        if not args.env_file or args.no_update or args.diff or args.prepare_clone:
-            parser.error("--in-place requires --env-file and excludes --no-update, --diff, and --prepare_clone")
-        extra["in_place"] = True
-    if args.prepare_clone:
-        export_clone_script("qcp_density_operations")
-        return
-    main("qcp_density_operations", ["qcp_global_utils", "qcp_objects"], conda_env_file=args.env_file,
-         test=args.test, no_update=args.no_update, diff=args.diff, **extra)
+    calculate_esp_dmp(args.mom, args.grid, args.ranks, ofile=args.ofile)
 
 
-COMMANDS = {"ISODENS": isodens, "ESP": esp, "MUL_ESP": mul_esp, "EXPORT_ENVO": export_envo}
+def export_environment(argv):
+    """Export package versions and Conda dependency pins."""
+    from qcp_versioning.package_docu import main_parser
+
+    if argv == ["--version"]:
+        command_parser("EXPORT", export_environment.__doc__).parse_args(argv)
+    main_parser("qcp_density_operations", ("qcp_global_utils", "qcp_objects"),
+                argv=argv, command="qcp_dens EXPORT")
+
+
+COMMANDS = {"ISODENS": isodens, "ESP": esp, "MUL_ESP": mul_esp, "EXPORT": export_environment}

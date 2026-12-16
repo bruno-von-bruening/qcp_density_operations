@@ -14,15 +14,16 @@ Using the qc-grid[^1] and qc-basis[^2] packages for density evaluations.
 
 ## Command line
 
-Run `qcp_dens_exe.py --help` for the command list or `qcp_dens_exe.py ISODENS --help`
+Use `qcp_dens` after installation or `python -m qcp_density_operations` with the
+package on your Python path. Run `qcp_dens --help` for the command list or `qcp_dens ISODENS --help`
 for the surface options. These four commands execute immediately.
 
 ```bash
-qcp_dens_exe.py ISODENS water.fchk --iso_dens 0.001 --grid_spacing 0.2 -o surface.json
-qcp_dens_exe.py ESP --dens water.fchk --surf surface.json -o esp.json
-OMP_NUM_THREADS=4 qcp_dens_exe.py ESP --dens water.fchk --surf surface.json --tile-size 128 -o esp-tiled.json
-qcp_dens_exe.py MUL_ESP --mom water.mom --grid surface.json -o multipole-map.json
-qcp_dens_exe.py EXPORT_ENVO --in-place -f install/qcp_dens_env.yml
+qcp_dens ISODENS water.fchk --iso_dens 0.001 --grid_spacing 0.2 -o surface.json
+qcp_dens ESP --dens water.fchk --surf surface.json -o esp.json
+OMP_NUM_THREADS=4 qcp_dens ESP --dens water.fchk --surf surface.json --tile-size 128 -o esp-tiled.json
+qcp_dens MUL_ESP --mom water.mom --grid surface.json -o multipole-map.json
+qcp_dens EXPORT --in-place -f install/qcp_dens_env.yml
 ```
 
 For Fortran ESP, pass `--tile-size N` on the command line or `settings=ESPKernelSettings(tile_size=N)` to
@@ -54,7 +55,7 @@ range_separation:
   density_order: 0
 ```
 
-Run `qcp_dens_exe.py ESP --dens water.fchk --surf surface.json --settings examples/esp-settings.yaml`.
+Run `qcp_dens ESP --dens water.fchk --surf surface.json --settings examples/esp-settings.yaml`.
 Explicit CLI options override individual YAML fields, so adding `--tile-size 32`
 or `--switch-iterations 2` changes just that setting. An empty mapping (`{}`)
 selects unswitched, untiled Fortran. In Python, pass the model as `settings=`
@@ -64,8 +65,8 @@ under `kernel_settings`.
 ### Save a density grid and reuse it
 
 ```sh
-qcp_dens_exe.py ESP --dens water.fchk --surf surface.json --write-grid water-grid.npz -o initial.json
-qcp_dens_exe.py ESP --dens water.fchk --surf surface.json --read-grid water-grid.npz --settings examples/esp-settings.yaml -o switched.json
+qcp_dens ESP --dens water.fchk --surf surface.json --write-grid water-grid.npz -o initial.json
+qcp_dens ESP --dens water.fchk --surf surface.json --read-grid water-grid.npz --settings examples/esp-settings.yaml -o switched.json
 ```
 
 The archive holds integration coordinates in bohr, quadrature weights in bohr³,
@@ -153,10 +154,10 @@ quadrature for checkpoint replay.
 This command writes the wave function, stockholder solution, and grid settings to `KLD.yaml`.
 
 ```bash
-qcp_dens_exe.py KLD --wfn water.fchk --part solution.json
+qcp_dens KLD --wfn water.fchk --part solution.json
 ```
 
-Running `qcp_dens_exe.py kld` on its own writes the controller defaults to
+Running `qcp_dens kld` on its own writes the controller defaults to
 `KLD.yaml`. You can inspect them with `KLD_controller.default_kwargs()`.
 The `wave_function` placeholder is `<fchk_file>` for a Gaussian formatted checkpoint.
 The `stockholder_weights` placeholder is `<stockholder_weight_file>` for the
@@ -164,14 +165,14 @@ stockholder solution JSON. Quote placeholders passed on the command line, as in
 `--wfn '<fchk_file>'`. Supply the stockholder solution and either the FCHK or a density checkpoint before executing.
 Job keywords and command-line options accept either case.
 
-Use `-c` or `--config` to load the saved job directly. Add `--exc` to run it.
+Use `-c` or `--config` to load the saved job directly. Add `--execute` to run it.
 
 ```bash
-qcp_dens_exe.py -c KLD.yaml --exc
+qcp_dens -c KLD.yaml --execute
 ```
 
-`--exc` runs the job once. Set `execute: true` in the YAML to run it whenever the
-configuration is loaded. You can also add `--exc` to the first command to create
+`--execute` runs the job once. Set `execute: true` in the YAML to run it whenever the
+configuration is loaded. You can also add `--execute` to the first command to create
 and run the job together. Relative paths in the YAML resolve from its directory,
 including the default result file `RESULTS_KLD.yaml`.
 
@@ -211,7 +212,7 @@ and fetches the pinned QCP dependencies using GitHub SSH access. The build uses
 Refresh the dependency pins from the active environment and review the change with
 
 ```bash
-qcp_dens_exe.py EXPORT_ENVO --in-place -f install/qcp_dens_env.yml
+qcp_dens EXPORT --in-place -f install/qcp_dens_env.yml
 git diff -- install/qcp_dens_env.yml
 ```
 
@@ -219,7 +220,7 @@ Run the copy export from `install/` to keep the generated recipe alongside the
 source recipe, where its relative checkout path resolves correctly.
 
 ```bash
-(cd install && qcp_dens_exe.py EXPORT_ENVO -f qcp_dens_env.yml)
+(cd install && qcp_dens EXPORT -f qcp_dens_env.yml)
 ```
 
 The Fortran build currently targets Linux. To compile the library manually, run
