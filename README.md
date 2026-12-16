@@ -230,6 +230,27 @@ bash compile.sh
 ```
 This generates an dynamic library (file with '.so' extension).
 
+## Local Git hooks
+
+Enable the repository's hooks for this checkout after installing the Conda
+recipe.
+
+```bash
+git config --local core.hooksPath .githooks
+```
+
+Pre-commit checks staged whitespace and imports the checkout's Python modules
+in the `qcp_dens` Conda environment. It stages refreshed
+recipe pins when the installed `qcp_global_utils` and `qcp_objects` builds
+have clean Git revisions. Stage any changes to the recipe before committing.
+
+Pre-push removes any existing `test_qcp_dens` environment and recreates it from
+the committed Conda recipe for each distinct commit being pushed. It installs
+the project from that commit and runs `python -m pytest tests`. A failed
+installation or test blocks the push. Conda leaves the last test environment
+available for inspection. Run `.githooks/pre-push` without arguments to test
+the current commit.
+
 # Tests
 Run
 ```bash
