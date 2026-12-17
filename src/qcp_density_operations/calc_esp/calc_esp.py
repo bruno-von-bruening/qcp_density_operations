@@ -9,6 +9,7 @@ from qcp_global_utils.environment.file_handling import dump_content_to_file, loa
 from .driver import ESP_driver
 
 from .settings import ESPKernelSettings
+from .statistics import write_statistics
 
 avail_modi=['fortran','numpy']
 
@@ -83,10 +84,11 @@ def calc_esp(
             name = output_name
             if name is None:
                 name = os.path.basename(inp).removesuffix('.xz').removesuffix('.gz').replace('_surf.json','').replace('.json','') + '_mapsurf.json'
-            drop_path = obj.to_file(onam=str(name), format="json")
+            drop_path = str(obj.to_values_file(name))
             results['files']['esp-maps'].update({drop_path:{
                 'isodensity_value': obj.meta.iso_density_value,
                 'surface_file': inp,
+                'statistics': write_statistics(obj.statistics.model_dump(), f"esp_{i}"),
                 'spacing': getattr(obj.meta, "grid_spacing", None),
                 'num_faces': obj.meta.num_faces,
                 'num_vertices': obj.meta.num_vertices,

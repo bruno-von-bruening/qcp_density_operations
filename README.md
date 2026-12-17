@@ -29,6 +29,10 @@ qcp_dens KLD --wfn water.fchk --part solution.json --execute
 qcp_dens EXPORT --in-place -f install/qcp_dens_env.yml
 ```
 
+For a single-centre molecular ESP, pass `--expansion-center X Y Z` to `MUL_ESP`
+with coordinates in bohr. For example, `--expansion-center 0 0 0 --ranks max2`
+evaluates the molecular expansion about the origin through quadrupole order.
+
 Generated job configurations and reports use `.yml`. Explicit `.yaml` paths are also supported.
 Job YAML files share `hardware`, with optional `threads` and `memory_limit`.
 KLD and ESP can read previously evaluated molecular-grid densities with

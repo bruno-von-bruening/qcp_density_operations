@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from qcp_density_operations import cli
-from qcp_objects.objects.grids import interaction_map, molecular_isodensity_grid
+from qcp_objects.objects.grids import IsodensitySurface, interaction_map, molecular_isodensity_grid
 
 
 WFN = Path(__file__).resolve().parent / "test_data" / "H2_HF_STO-3G.fchk"
@@ -26,6 +26,13 @@ def test_generate_job_template(tmp_path, monkeypatch, job):
     assert list(yaml.safe_load(Path("example.yml").read_text())) == list(settings)
     assert set(settings["hardware"]) == {"threads", "memory_limit"}
     assert not settings["execute"]
+
+    # The generated surface recipe uses a percentage and can explicitly disable refinement.
+    if job == "ISODENS_SURF":
+        assert settings["job_targets"]["refinement_tol_perc"] == 0.01
+        cli.run([job, "--no-refinement"])
+        disabled = yaml.safe_load(Path("ISODENS_SURF.yml").read_text())
+        assert disabled["job_targets"]["refinement_tol_perc"] is None
 
 
 @pytest.mark.parametrize("name", ["H2-surface.json", "H2-surface.json.xz"])
@@ -50,7 +57,8 @@ def test_surface_job_runs_from_yaml(tmp_path, monkeypatch, name):
     assert not Path(name).exists()
 
     cli.run(["-c", "ISODENS_SURF.yml", "--execute"])
-    mesh = molecular_isodensity_grid(name)
+    contour = IsodensitySurface(name)
+    mesh = contour.get_triangulated_surf()
     assert mesh.check_if_closed()
 
     # Evaluate the density independently at every vertex using the requested percent bound.
@@ -59,6 +67,8 @@ def test_surface_job_runs_from_yaml(tmp_path, monkeypatch, name):
 
     targets = settings["job_targets"]
     density = DensityEvaluator(load_molecule(str(WFN)), max_threads=1).evaluate(mesh.vertices)
+    np.testing.assert_allclose(contour.values, density, rtol=1e-12, atol=0)
+    assert contour.density_units == "e/bohr^3"
     assert np.max(np.abs(density - targets["iso_density"])) <= targets["iso_density"] * targets["refinement_tol_perc"] / 100
 
     opener = lzma.open if name.endswith(".xz") else open
@@ -66,11 +76,22 @@ def test_surface_job_runs_from_yaml(tmp_path, monkeypatch, name):
         saved = json.load(stream)
     assert saved["grid_points_sha256"] == mesh.grid_points_sha256
     assert saved["triangles_sha256"] == mesh.triangles_sha256
-    values = np.arange(len(mesh.vertices), dtype=float)
-    values_file = mesh.provide_scalars(values, "kJ/mol").to_values_file("values.json.xz")
-    restored = interaction_map.from_values_file(values_file, name)
-    np.testing.assert_array_equal(restored.scalars, values)
     report = yaml.safe_load(Path("results.yml").read_text())
+
+    # Reconstruct an actual worker ESP and compare every vertex to a unit point charge.
+    from qcp_global_utils.environment.file_handling import dump_content_to_file, load_json_or_yaml
+    from qcp_objects.config.units import Unit, conversion_factor
+
+    moments = dict(atom_types=[1], atom_coordinates=[[0, 0, 0]], spherical_moments=[{"mon": [1.0]}])
+    dump_content_to_file(moments, "moments.json")
+    output = "esp_values.json.xz" if name.endswith(".xz") else "esp_values.json"
+    cli.run(["MUL_ESP", "--mom", "moments.json", "--grid", name, "-o", output, "--execute"])
+    payload = load_json_or_yaml(output)
+    assert {"vertices", "faces", "_weights", "values"}.isdisjoint(payload)
+    restored = interaction_map.from_values_file(output, mesh)
+    assert restored.energy_units == "kJ/mol"
+    expected = conversion_factor(Unit.HARTREE, Unit.KJ_MOL) / np.linalg.norm(mesh.vertices, axis=1)
+    np.testing.assert_allclose(restored.scalars, expected, rtol=1e-12)
     usage = yaml.safe_load(Path("results_supp/ISODENS_SURF_resources.yml").read_text())
     assert usage["wall_seconds"] > 0
     assert usage["peak_rss_bytes"] > 0
@@ -115,17 +136,19 @@ def test_multipole_job_uses_qcp_objects(tmp_path, monkeypatch):
     operation = import_module("qcp_objects.operations.calculate_esp_dmp")
     calls = []
 
-    def calculate(multipoles, grid, ranks, ofile, *, results_file):
+    def calculate(multipoles, grid, ranks, ofile, *, results_file, values_only):
+        assert values_only
         calls.append((multipoles, grid, ranks, ofile))
         Path(ofile).write_text(json.dumps({"file": ofile}))
-        Path(results_file).write_text("result: ok\n")
+        Path(results_file).write_text("files: {}\nresults: {statistical_indicators: {mean: 1.0}}\n")
 
     monkeypatch.setattr(operation, "calculate_esp_dmp", calculate)
     Path("H2.mom").touch()
     Path("surface.json").touch()
     cli.run(["MUL_ESP", "--mom", "H2.mom", "--grid", "surface.json", "--ranks", "max1", "--execute"])
     assert calls == [("H2.mom", "surface.json", "max1", "test.map.json")]
-    assert yaml.safe_load(Path("results.yml").read_text()) == {"result": "ok"}
+    report = yaml.safe_load(Path("results.yml").read_text())
+    assert yaml.safe_load(Path(report["files"]["statistics"]).read_text()) == {"mean": 1.0}
 
 
 @pytest.mark.parametrize("job", cli.JOBS)
@@ -150,3 +173,42 @@ def test_whole_job_monitor_writes_report_on_failure(tmp_path, monkeypatch):
     usage = ProcessResourceUsage.model_validate(yaml.safe_load(report.read_text()))
     assert usage.samples >= 2
     assert usage.peak_rss_bytes > 0
+
+
+def test_multipole_statistics_follow_mesh_weights(tmp_path, monkeypatch):
+    from qcp_global_utils.environment.file_handling import dump_content_to_file, load_json_or_yaml
+    from qcp_objects.config.units import Unit, conversion_factor
+    from qcp_objects.objects.grids import TriangulatedSurface
+
+    # A unit monopole gives potentials of 1, 1/2 and 1/4 hartree at these vertices.
+    geometry = dict(vertices=[[1, 0, 0], [0, 2, 0], [0, 0, 4]], faces=[[0, 1, 2]], length_units="BOHR")
+    moments = dict(atom_types=[1], atom_coordinates=[[0, 0, 0]], spherical_moments=[{"mon": [1.0]}])
+    factor = conversion_factor(Unit.HARTREE, Unit.KJ_MOL)
+    maps = []
+    for rule, options, mean, rms in (
+        ("triangle_surfaces", {}, 7/12, np.sqrt(7/72)),
+        ("explicit", {"weights": [0, 1, 3]}, 5/16, np.sqrt(3)/16),
+    ):
+        # Change only the quadrature, running each job from its own compressed surface file.
+        directory = tmp_path / rule
+        directory.mkdir()
+        monkeypatch.chdir(directory)
+        mesh = TriangulatedSurface(**geometry, weight_type=rule, **options)
+        dump_content_to_file(mesh.model_dump(), "mesh.json.xz")
+        dump_content_to_file(moments, "moments.json")
+        cli.run(["MUL_ESP", "--mom", "moments.json", "--grid", "mesh.json.xz", "-o", "map.json.xz", "--execute"])
+
+        # Compare the worker's saved summary with the analytic weighted mean and RMS deviation.
+        maps.append(load_json_or_yaml("map.json.xz"))
+        report = load_json_or_yaml("results.yml")
+        stats = load_json_or_yaml(report["files"]["statistics"])
+        assert stats["mean"] / factor == pytest.approx(mean)
+        assert stats["rms"] / factor == pytest.approx(rms)
+        assert [stats["min"] / factor, stats["max"] / factor] == pytest.approx([0.25, 1.0])
+
+    # The maximum occurs at the zero-weight vertex in the second run.
+    assert maps[0]["weights_sha256"] != maps[1]["weights_sha256"]
+    assert maps[0]["grid_points_sha256"] == maps[1]["grid_points_sha256"]
+    assert maps[0]["triangles_sha256"] == maps[1]["triangles_sha256"]
+    assert maps[0]["scalars"] == maps[1]["scalars"]
+    np.testing.assert_allclose(np.asarray(maps[0]["scalars"]) / factor, [1, 0.5, 0.25])
