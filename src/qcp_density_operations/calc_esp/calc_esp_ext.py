@@ -1,10 +1,10 @@
 import ctypes
-import json
 import os
 from functools import lru_cache
 
 import numpy as np
 from pydantic import validate_call
+from qcp_global_utils.environment.file_handling import load_json_or_yaml
 from qcp_global_utils.pydantic.pydantic import pdtc_file
 
 from .settings import ESPKernelSettings
@@ -37,34 +37,17 @@ def _short_range_cubic_moment(onset, radius, iterations):
 
 
 def process_input(input):
-    vertices, points, input_type =[None, None, None]
-    @validate_call
-    def check_file(input: pdtc_file):
-        if input.lower().endswith('.json'):
-            input_type='surface.json'
-            with open(input, 'r') as rd:
-                content=json.load(rd)
-            try:
-                vertices=content['vertices']
-                faces=content['faces']
-            except Exception as ex:
-                raise Exception(f"Cannot read content of file {input}: {ex}")
-        else:
-            raise Exception(f"File does not end with .json: {input}")
-        return vertices, faces, input_type
+    input_type = None
     if isinstance(input, str):
-        vertices, faces, input_type=check_file(input)
-    elif isinstance(input, dict):
-        assert all([x in input.keys() for x in ['vertices','faces']])
-        vertices=input['vertices']
-        faces=input['faces']
-    elif isinstance(input, (list, type(np.array([])))):
-        vertices=input
-    else:
-        raise Exception(f"Invalid type of vertices {type(vertices)}")
-    
-
-    return np.array(vertices), np.array(faces), input_type
+        if not input.lower().endswith((".json", ".json.xz", ".json.gz")):
+            raise ValueError(f"Expected a JSON surface file: {input}")
+        input = load_json_or_yaml(input)
+        input_type = "surface.json"
+    if isinstance(input, dict):
+        return np.asarray(input["vertices"]), np.asarray(input["faces"]), input_type
+    if isinstance(input, (list, np.ndarray)):
+        return np.asarray(input), np.array(None), input_type
+    raise ValueError(f"Invalid type of vertices {type(input)}")
 
 
 _DOUBLE_ARRAY = np.ctypeslib.ndpointer(dtype=np.float64, flags=("C_CONTIGUOUS", "ALIGNED"))
@@ -166,15 +149,17 @@ def esp_rho_calc(points, integration_points, integration_weights, density, *,
     return esp
 
 def esp_nuc_calc(points, nuclear_coordinates, nuclear_charges):
-    esp=[]
+    esp = None
     for coord, charge in zip(nuclear_coordinates, nuclear_charges):
         distances=points-coord
         distances=np.linalg.norm(distances, axis=1)
         distances=np.reciprocal(distances)
         distances[distances > 1000] = 0.
         
-        elst=distances * charge
-        esp.append(elst)
-    esp=np.array(esp)
-    esp=np.sum(esp,axis=0)
-    return esp
+        contribution = distances * charge
+        if esp is None:
+            esp = contribution
+        else:
+            # Add in place so each atom's contribution can be released after this iteration.
+            esp += contribution
+    return 0.0 if esp is None else esp

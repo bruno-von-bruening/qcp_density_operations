@@ -1,17 +1,14 @@
-import copy
-import json
 import os
 from pathlib import Path
 
-import yaml
+import numpy as np
 from pydantic import validate_call
-from qcp_global_utils.pydantic.pydantic import pdtc_file, pdtc_ndarray
-from qcp_global_utils.environment.file_handling import temporary_file
+from qcp_global_utils.pydantic.pydantic import pdtc_file
 from qcp_objects.objects.grids import interaction_map
+from qcp_global_utils.environment.file_handling import dump_content_to_file, load_json_or_yaml
 from .driver import ESP_driver
 
 from .settings import ESPKernelSettings
-from .calc_esp_ext import process_input
 
 avail_modi=['fortran','numpy']
 
@@ -53,86 +50,48 @@ def calc_esp(
         driver.save_grid(write_grid)
         results['files']['grid_output'] = str(write_grid)
 
-    for i,inp in enumerate(input):
-        tmp_inp=temporary_file(inp, copy=True)
-        inp=tmp_inp.file
-        try:
-            # Load surface
-            points,faces, _ = process_input(inp)
-            print(f"Loaded file {inp} Number of points to be evaluated: {len(points)}")
+    for i, inp in enumerate(input):
+        # Load surface
+        surface = load_json_or_yaml(inp)
+        points = np.asarray(surface['vertices'])
+        print(f"Loaded file {inp} Number of points to be evaluated: {len(points)}")
 
-            # Calculate ESP
-            tracker.add_time_point(f"Start ESP Evaluation (#{i}) for {inp}")
-            esp = driver.evaluate(points)
-            tracker.add_time_point(f"End ESP Evaluation (#{i}) for {inp}")
-            tracker.add_period(print=True)
+        # Calculate ESP
+        tracker.add_time_point(f"Start ESP Evaluation (#{i}) for {inp}")
+        esp = driver.evaluate(points)
+        tracker.add_time_point(f"End ESP Evaluation (#{i}) for {inp}")
+        tracker.add_period(print=True)
 
-            # Convert energy
-            @validate_call(config={"arbitrary_types_allowed": True})
-            def convert_energy(esp: pdtc_ndarray, energy_units='kJ/mol'):
-                if energy_units.lower() in ['kj/mol']:
-                    au_in_kjmol=2625.5002
-                    esp*=au_in_kjmol
-                elif energy_units.lower() in ['au']:
-                    pass
-                else:
-                    raise Exception()
-                print(f"ESP in range: {min(esp)} to {max(esp)} [in {energy_units}]")
-                return esp
-            energy_units='kJ/mol'
-            esp=convert_energy(esp, energy_units=energy_units)
+        energy_units = "kJ/mol"
+        esp *= 2625.5002  # Convert from Hartree in place.
+        print(f"ESP in range: {esp.min()} to {esp.max()} [in {energy_units}]")
 
-            if do_plot:
-                import matplotlib.pyplot as plt
-                from matplotlib import cm
-                from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+        if do_plot:
+            import matplotlib.pyplot as plt
+            from matplotlib import cm
 
-                fig = plt.figure(figsize=(8,6))
-                ax = fig.add_subplot(111,projection='3d')
+            fig = plt.figure(figsize=(8,6))
+            ax = fig.add_subplot(111,projection='3d')
 
-                new_esp=copy.deepcopy(esp)
-                new_esp[ esp<0.45]=None
+            new_esp=esp.copy()
+            new_esp[ esp<0.45]=None
 
-                #print(points.shape)
-                mesh = Poly3DCollection(points[faces])
-                mesh.set_edgecolor('k')
-                mesh.set_facecolor('white')
-                #ax.add_collection3d(mesh)
-                ax.scatter(*points.T, c=cm.hsv(.9*(new_esp-min(new_esp))/(max(new_esp)-min(new_esp))), marker='.', alpha=.5)
-                plt.show()
-            if drop:
-                surface_values=esp.tolist()
-                obj=make_grid_object(inp, surface_values, energy_units, charge_violation)
-                drop_di=obj.model_dump()
-                # Enrich grid folder by adding
-                if isinstance(output_name, type(None)):
-                    drop_path=os.path.basename(tmp_inp.source).replace('_surf.json','').replace('.json','')+ '_mapsurf.json'
-                else:
-                    drop_path=output_name.replace('.json','')+'.json'
-                with open(drop_path,'w') as wr:
-                    json.dump(drop_di, wr)
-                isod=drop_di['meta']['iso_density_value']
-                num_vertices=drop_di['meta']['num_vertices']
-                num_faces=drop_di['meta']['num_faces']
-                try:
-                    spacing=drop_di['meta']['grid_spacing']
-                except Exception as ex:
-                    print('Key spacing is not in info')
-                    spacing=None
-                results['files']['esp-maps'].update({drop_path:{
-                    'isodensity_value':isod,
-                    'surface_file': input[i],
-                    'spacing':  spacing,
-                    'num_faces': num_faces,
-                    'num_vertices': num_vertices,
-                }
-                })
-            tmp_inp.remove_tmp()
-        except Exception as ex:
-            tmp_inp.remove_tmp()
-            print(f"Removed temporary file {tmp_inp.file}")
-            raise Exception(ex) from ex
-    with open('results.yml','w') as wr:
-        results.update({'timings':tracker.timings_dic(),'info':tracker.info_dic()})
-        yaml.dump(results, wr)
+            ax.scatter(*points.T, c=cm.hsv(.9*(new_esp-min(new_esp))/(max(new_esp)-min(new_esp))), marker='.', alpha=.5)
+            plt.show()
+        if drop:
+            obj = make_grid_object(surface, esp, energy_units, charge_violation)
+            name = output_name
+            if name is None:
+                name = os.path.basename(inp).removesuffix('.xz').removesuffix('.gz').replace('_surf.json','').replace('.json','') + '_mapsurf.json'
+            drop_path = obj.to_file(onam=str(name), format="json")
+            results['files']['esp-maps'].update({drop_path:{
+                'isodensity_value': obj.meta.iso_density_value,
+                'surface_file': inp,
+                'spacing': getattr(obj.meta, "grid_spacing", None),
+                'num_faces': obj.meta.num_faces,
+                'num_vertices': obj.meta.num_vertices,
+            }
+            })
+    results.update({'timings': tracker.timings_dic(), 'info': tracker.info_dic()})
+    dump_content_to_file(results, "results.yml")
     return esp
