@@ -39,9 +39,10 @@ def add_arguments(parser, input_path):
 def execute(config):
     from .calc_IsoDensSurf import IsoDensSurf
 
+    config.require_inputs()
     targets, execution = config.job_targets, config.job_execution
     IsoDensSurf(
-        config.require_wave_function(), iso_dens=[targets.iso_density], do_plot=execution.plot,
+        config.source_file, iso_dens=[targets.iso_density], do_plot=execution.plot,
         grid_spacing=[targets.grid_spacing], output_name=config.output_file,
         density_options=config.density_evaluation.evaluator_options(config.hardware.threads),
         report_file="results.yml",

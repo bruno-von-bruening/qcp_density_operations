@@ -18,6 +18,7 @@ class MultipoleTargets(BaseModel):
 
 
 class MultipoleJob(JobController):
+    required_inputs = (("job_targets.multipoles",), ("job_targets.grid",))
     job: Literal["MUL_ESP"] = "MUL_ESP"
     job_targets: MultipoleTargets = MultipoleTargets()
     output_file: str = "test.map.json"
@@ -35,7 +36,6 @@ def add_arguments(parser, input_path):
 def execute(config):
     from qcp_objects.operations.calculate_esp_dmp import calculate_esp_dmp
 
+    config.require_inputs()
     targets = config.job_targets
-    if any(config.is_placeholder(path) for path in (targets.multipoles, targets.grid)):
-        raise ValueError("Provide job_targets.multipoles and job_targets.grid before executing MUL_ESP.")
     calculate_esp_dmp(targets.multipoles, targets.grid, targets.ranks, ofile=config.output_file, results_file="results.yml")

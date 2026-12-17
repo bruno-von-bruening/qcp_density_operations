@@ -87,15 +87,24 @@ def test_multipole_job_uses_qcp_objects(tmp_path, monkeypatch):
     assert yaml.safe_load(Path("results.yml").read_text()) == {"result": "ok"}
 
 
-@pytest.mark.parametrize("job", ["KLD", "ISODENS_SURF", "ESP", "MUL_ESP"])
-def test_whole_job_monitor_writes_report_on_failure(tmp_path, monkeypatch, job):
+@pytest.mark.parametrize("job", cli.JOBS)
+def test_missing_inputs_rejected_before_monitoring(tmp_path, monkeypatch, job):
+    monkeypatch.chdir(tmp_path)
+    cli.run([job, "-c", "trial.yml", "--threads", "1"])
+    with pytest.raises(ValueError, match="Provide"):
+        cli.run(["-c", "trial.yml", "--execute"])
+    assert not Path("results_supp/trial_resources.yml").exists()
+
+
+def test_whole_job_monitor_writes_report_on_failure(tmp_path, monkeypatch):
     from qcp_global_utils.shell_processes.resource_report import ProcessResourceUsage
 
     monkeypatch.chdir(tmp_path)
-    cli.run([job, "-c", "trial.yml"])
+    Path("weights.json").write_text("invalid JSON")
+    cli.run(["KLD", "-c", "trial.yml", "--wfn", str(WFN), "--part", "weights.json"])
     report = Path("results_supp/trial_resources.yml")
     assert not report.exists()
-    with pytest.raises(ValueError, match="Provide"):
+    with pytest.raises(ValueError, match="Expecting value"):
         cli.run(["-c", "trial.yml", "--execute"])
     usage = ProcessResourceUsage.model_validate(yaml.safe_load(report.read_text()))
     assert usage.samples >= 2

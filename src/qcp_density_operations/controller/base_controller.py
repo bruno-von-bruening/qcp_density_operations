@@ -1,3 +1,4 @@
+from operator import attrgetter
 from pathlib import Path
 from typing import Annotated, ClassVar
 
@@ -54,6 +55,12 @@ class MolecularDensitySettings(DensityEvaluationSettings):
         return self
 
 
+def _input_is_set(value):
+    if isinstance(value, list):
+        return bool(value) and all(_input_is_set(item) for item in value)
+    return value is not None and not (isinstance(value, str) and is_placeholder(value))
+
+
 class JobController(controller_model, validate_assignment=True):
     """Reusable settings for configured jobs."""
 
@@ -61,8 +68,20 @@ class JobController(controller_model, validate_assignment=True):
     _write_config: bool = PrivateAttr(default=True)
     legacy_fields: ClassVar[dict[str, str]] = {}
 
+    # Each group requires at least one of its listed input fields.
+    required_inputs: ClassVar[tuple[tuple[str, ...], ...]] = ()
+
     hardware: HardwareSettings = HardwareSettings()
     execute: bool = Field(False, description="Execute the configured job when invoked by qcp_dens")
+
+    def require_inputs(self) -> None:
+        """Report all missing inputs before execution."""
+        missing = []
+        for alternatives in self.required_inputs:
+            if not any(_input_is_set(attrgetter(path)(self)) for path in alternatives):
+                missing.append(" or ".join(path.rsplit(".", 1)[-1] for path in alternatives))
+        if missing:
+            raise ValueError(f"Provide {', '.join(missing)} before executing {self.job}.")
 
     @property
     def file_path(self):
@@ -119,6 +138,7 @@ class JobController(controller_model, validate_assignment=True):
         return cls.normalize_settings(settings)
 
 class density_eval_controller(JobController):
+    required_inputs = (("density_evaluation.wave_function",),)
     density_evaluation: DensityEvaluationSettings = DensityEvaluationSettings()
     legacy_fields = {"wave_function": "density_evaluation.wave_function"}
 

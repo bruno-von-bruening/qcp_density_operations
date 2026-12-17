@@ -31,6 +31,7 @@ class ESPJob(MolecularDensityController):
         "job_execution.read_grid": "density_evaluation.density_file",
         "job_execution.write_grid": "density_evaluation.save_density",
     }
+    required_inputs = MolecularDensityController.required_inputs + (("job_targets.surfaces",),)
     job: Literal["ESP"] = "ESP"
     job_targets: ESPTargets = ESPTargets()
     job_execution: ESPExecution = ESPExecution()
@@ -66,12 +67,10 @@ def add_arguments(parser, input_path):
 def execute(config):
     from .calc_esp import calc_esp
 
-    surfaces = config.job_targets.surfaces
-    if not surfaces or any(config.is_placeholder(path) for path in surfaces):
-        raise ValueError("Provide job_targets.surfaces before executing ESP.")
+    config.require_inputs()
     density = config.density_evaluation
     calc_esp(
-        config.require_wave_function(), surfaces, output_name=config.output_file,
+        config.source_file, config.job_targets.surfaces, output_name=config.output_file,
         settings=config.kernel_settings(),
         read_grid=Path(density.density_file) if density.density_file else None,
         write_grid=Path(density.save_density) if density.save_density else None,

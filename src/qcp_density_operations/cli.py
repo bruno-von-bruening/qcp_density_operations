@@ -153,6 +153,7 @@ def run_job(config: JobController | str | Path):
             config.write(str(path))
             print(f"Wrote configuration to {display_path}")
         if config.execute or config._execute_once:
+            config.require_inputs()
             with monitor_job(path):
                 execute_job(config)
         else:

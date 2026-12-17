@@ -1,7 +1,6 @@
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator
-from qcp_global_utils.parser.parser import is_placeholder
 
 from qcp_density_operations.controller.base_controller import InputFile, MolecularDensityController, PositiveCount
 from qcp_density_operations.grid_settings import MolecularGridSettings
@@ -22,6 +21,10 @@ class KLDExecution(BaseModel):
 class KLD_controller(MolecularDensityController):
     """Density evaluation with a stockholder partition and a KLD result file."""
 
+    required_inputs = (
+        ("density_evaluation.wave_function", "density_evaluation.density_file"),
+        ("job_targets.stockholder_weights",),
+    )
     job: Literal["KLD"] = "KLD"
     job_targets: KLDTargets = KLDTargets()
     job_execution: KLDExecution = KLDExecution()
@@ -58,14 +61,3 @@ class KLD_controller(MolecularDensityController):
     @classmethod
     def normalize_job(cls, value):
         return value.upper() if isinstance(value, str) else value
-
-    def require_inputs(self):
-        missing = []
-        if self.source_file is None and (
-            self.density_evaluation.density_file is None or is_placeholder(self.density_evaluation.density_file)
-        ):
-            missing.append("wave_function or density_file")
-        if is_placeholder(self.job_targets.stockholder_weights):
-            missing.append("stockholder_weights")
-        if missing:
-            raise ValueError(f"Provide {', '.join(missing)} before executing KLD.")
