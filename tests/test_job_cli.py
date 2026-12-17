@@ -1,12 +1,14 @@
 import json
+import lzma
 import shutil
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 
 from qcp_density_operations import cli
-from qcp_objects.objects.grids import molecular_isodensity_grid
+from qcp_objects.objects.grids import interaction_map, molecular_isodensity_grid
 
 
 WFN = Path(__file__).resolve().parent / "test_data" / "H2_HF_STO-3G.fchk"
@@ -26,28 +28,67 @@ def test_generate_job_template(tmp_path, monkeypatch, job):
     assert not settings["execute"]
 
 
-def test_surface_job_runs_from_yaml(tmp_path, monkeypatch):
+@pytest.mark.parametrize("name", ["H2-surface.json", "H2-surface.json.xz"])
+def test_surface_job_runs_from_yaml(tmp_path, monkeypatch, name):
     monkeypatch.chdir(tmp_path)
     shutil.copy(WFN, tmp_path)
     cli.run([
         "ISODENS_SURF", "--wfn", WFN.name, "--grid-spacing", "0.4",
-        "--threads", "1",
-        "-o", "H2-surface.json",
+        "--cube-subdivision-levels", "0", "--refinement-tol-perc", "0.1", "--threads", "1",
+        "-o", name,
     ])
     settings = yaml.safe_load(Path("ISODENS_SURF.yml").read_text())
     assert settings["density_evaluation"]["wave_function"] == WFN.name
+    assert settings["job_targets"]["refinement_tol_perc"] == 0.1
     assert settings["job_targets"]["grid_spacing"] == 0.4
-    assert not Path("H2-surface.json").exists()
+    assert settings["job_execution"]["cube_subdivision_levels"] == 0
+    assert "density_cache" not in settings["job_execution"]
+    assert "density_cache" not in settings["density_evaluation"]
+    # Previously generated templates included this unused setting.
+    settings["job_execution"]["density_cache"] = None
+    Path("ISODENS_SURF.yml").write_text(yaml.safe_dump(settings))
+    assert not Path(name).exists()
 
     cli.run(["-c", "ISODENS_SURF.yml", "--execute"])
-    mesh = molecular_isodensity_grid("H2-surface.json")
-    assert len(mesh.vertices) > 0
+    mesh = molecular_isodensity_grid(name)
+    assert mesh.check_if_closed()
+
+    # Evaluate the density independently at every vertex using the requested percent bound.
+    from qcp_density_operations.density_eval import DensityEvaluator
+    from qcp_density_operations.objects.density_grid import load_molecule
+
+    targets = settings["job_targets"]
+    density = DensityEvaluator(load_molecule(str(WFN)), max_threads=1).evaluate(mesh.vertices)
+    assert np.max(np.abs(density - targets["iso_density"])) <= targets["iso_density"] * targets["refinement_tol_perc"] / 100
+
+    opener = lzma.open if name.endswith(".xz") else open
+    with opener(name, "rt") as stream:
+        saved = json.load(stream)
+    assert saved["grid_points_sha256"] == mesh.grid_points_sha256
+    assert saved["triangles_sha256"] == mesh.triangles_sha256
+    values = np.arange(len(mesh.vertices), dtype=float)
+    values_file = mesh.provide_scalars(values, "kJ/mol").to_values_file("values.json.xz")
+    restored = interaction_map.from_values_file(values_file, name)
+    np.testing.assert_array_equal(restored.scalars, values)
     report = yaml.safe_load(Path("results.yml").read_text())
     usage = yaml.safe_load(Path("results_supp/ISODENS_SURF_resources.yml").read_text())
     assert usage["wall_seconds"] > 0
     assert usage["peak_rss_bytes"] > 0
     assert report["spacings"] == [0.4]
     assert report["isodensities"] == [0.001]
+    entry, = report["surfaces"]
+    assert entry["file"] == name
+    assert entry["num_vertices"] == len(mesh.vertices)
+    assert report["wall_seconds"]["total"] >= report["wall_seconds"]["Load molecule"] > 0
+
+
+def test_surface_job_rejects_unexpected_body_count(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="expected 2 closed"):
+        cli.run(["ISODENS_SURF", "--wfn", str(WFN), "--bodies", "2",
+                 "--grid-spacing", "0.4", "-o", "surface.json", "--execute"])
+    assert not Path("surface.json").exists()
+    assert not Path("results.yml").exists()
 
 
 @pytest.mark.parametrize("name", ["ESP.yml", "ESP.yaml"])

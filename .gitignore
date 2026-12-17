@@ -30,3 +30,10 @@ sandbox/
 
 # ESP test output
 /tests/test_esp/H2_HF_STO-3G_mapsurf.json
+
+# Cached starting lattice densities
+isodens-v1-*.npy
+isodens-v2-*.npz
+
+# Generated isodensity point clouds
+/H2_HF_STO-3G_isod*_points.npz

@@ -45,6 +45,45 @@ by qcp_run_horton samples the job and its children. After success or a calculati
 error it writes elapsed time, CPU load and sampled resident memory to
 `results_supp/<config-stem>_resources.yml` beside the job configuration.
 
+### Isodensity surfaces
+
+```yaml
+job: ISODENS_SURF
+job_targets:
+  bodies: 1
+  iso_density: 0.001
+  grid_spacing: 0.2
+  refinement_tol_perc: 0.01
+job_execution:
+  cube_subdivision_levels: 2
+  max_coarse_spacing: 0.8
+  max_box_expansions: 16
+density_evaluation:
+  wave_function: water.fchk
+  backend: auto
+output_file: surface.json.xz
+execute: false
+hardware:
+  threads: 4
+```
+
+The job writes XZ-compressed JSON by default. An explicit `.json` output selects plain JSON.
+Both formats store measured vertex densities in `values` with `density_units: e/bohr^3`, normalized
+vertex weights in `_weights`, and SHA-256 hashes of the vertices, triangle indices and weights.
+The `ESP` and `MUL_ESP` jobs write values-only maps in JSON or XZ-compressed JSON, with
+`energy_units: kJ/mol` and all three hashes. Read the map with `interaction_map.from_values_file(map_path, surface_path)`.
+
+A positive `refinement_tol_perc` bounds the absolute density error at each vertex to
+`iso_density * refinement_tol_perc / 100`. The default is 0.01%. Use `null` or the CLI flag `--no-refinement` to skip edge refinement.
+The starting spacing doubles the final spacing as many times as fit under
+`max_coarse_spacing` and strictly below the shortest padded box dimension.
+Set `cube_subdivision_levels: 0` for a uniform grid.
+The job keeps starting lattice densities and refinement samples in memory.
+Before writing a mesh, the job verifies edge closure and orientation, the expected
+number of closed bodies (`job_targets.bodies`, default 1), and the triangle count
+for genus-zero bodies. A failed check stops the calculation. Each surface entry in
+`results.yml` gives the vertex count. Tracker timings are in `wall_seconds`.
+
 For Fortran ESP, pass `--tile-size N` on the command line or `settings=ESPKernelSettings(tile_size=N)` to
 `calc_esp` or `esp_rho_calc` to process N surface vertices per tile. Omitting
 the option uses the original kernel. Use `hardware.threads` or `--threads` to control parallel tiles. Rebuild the native library when updating an existing installation.
