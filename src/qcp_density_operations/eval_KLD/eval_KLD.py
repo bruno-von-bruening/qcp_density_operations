@@ -30,6 +30,7 @@ from qcp_density_operations.util.import_helper import myBM
 
 
 from qcp_density_operations.density_checkpoint import write_density_checkpoint
+from qcp_density_operations.controller.resource_reports import wall_seconds
 from .checkpoint import read_samples, wavefunction_digest
 from .gaussian_fit import GaussianFit
 from .kernel import gaussian_tile, site_integrals, weighted_terms
@@ -63,7 +64,7 @@ class KLDResult(myBM):
     resource_usage: dict[str, Any] = Field(default_factory=dict)
     timings: dict[str, FiniteFloat] = Field(default_factory=dict, description="Elapsed seconds by stage")
 
-    def drop_to_file(self, filename: str | Path = "RESULTS_KLD.yaml") -> None:
+    def drop_to_file(self, filename: str | Path = "RESULTS_KLD.yml") -> None:
         """Write the result model as YAML."""
         with Path(filename).open("w", encoding="utf-8") as output:
             yaml.safe_dump(self.model_dump(mode="json"), output, sort_keys=False)
@@ -247,13 +248,6 @@ def _integrate(part, dens, job, threads, workers):
         raise ValueError("KLD workers cannot exceed the thread budget")
     tracker = Tracker()
 
-    def elapsed_seconds() -> dict[str, float]:
-        periods = tracker.timings_dic()["timings"]
-        return {
-            **{period["end_key"]: period["duration"] for period in periods},
-            "total": tracker.info_dic()["elapsed_time"],
-        }
-
     if isinstance(part, str):
         with tracker.timer("load_partition"), open(part, encoding="utf-8") as solution:
             part = Stockholder_Partitioning(**json.load(solution))
@@ -349,7 +343,7 @@ def _integrate(part, dens, job, threads, workers):
             )
         if not np.any(reference):
             return KLDResult(kld_global=kld_global, kld_locals=kld_locals.tolist(),
-                             kld_anisotropic=kld_locals.tolist(), timings=elapsed_seconds())
+                             kld_anisotropic=kld_locals.tolist(), timings=wall_seconds(tracker))
 
         # SANITY check (for reasonable grids sum of local and global KLD have to agree!)
         kld_local_sum = sum(kld_locals)
@@ -360,7 +354,7 @@ def _integrate(part, dens, job, threads, workers):
         with tracker.timer("radial_kld"):
             kld_radials = _radial_klds(part, sites, reference, active_indices, evaluator, threads, fit)
     kld_anisotropic = [local - radial for local, radial in zip(kld_locals, kld_radials)]
-    timings = elapsed_seconds()
+    timings = wall_seconds(tracker)
     if blocks is not None:
         timings["radial_kld"] = radial_seconds
         timings["global_and_atomic_kld"] -= radial_seconds

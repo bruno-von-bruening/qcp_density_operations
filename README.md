@@ -22,13 +22,14 @@ resolve from the directory containing the YAML file.
 
 ```bash
 qcp_dens ISODENS_SURF
-qcp_dens -c ISODENS_SURF.yaml --wfn water.fchk -o surface.json --execute
+qcp_dens -c ISODENS_SURF.yml --wfn water.fchk -o surface.json --execute
 qcp_dens ESP --wfn water.fchk --surf surface.json -o esp.json --execute
 qcp_dens MUL_ESP --mom water.mom --grid surface.json -o multipole-map.json --execute
 qcp_dens KLD --wfn water.fchk --part solution.json --execute
 qcp_dens EXPORT --in-place -f install/qcp_dens_env.yml
 ```
 
+Generated job configurations and reports use `.yml`. Explicit `.yaml` paths are also supported.
 Job YAML files share `hardware`, with optional `threads` and `memory_limit`.
 KLD and ESP can read previously evaluated molecular-grid densities with
 `density_evaluation.density_file` or retain a newly computed density with
@@ -78,8 +79,8 @@ density_evaluation:
   wave_function: water.fchk
 ```
 
-Save the YAML as `ESP.yaml`, supply the input paths, and run
-`qcp_dens -c ESP.yaml --execute`. Explicit CLI options override individual YAML fields. In Python, pass
+Save the YAML as `ESP.yml`, supply the input paths, and run
+`qcp_dens -c ESP.yml --execute`. Explicit CLI options override individual YAML fields. In Python, pass
 the model as `settings=` to `calc_esp` or `esp_rho_calc`.
 The ESP report records the effective options
 under `kernel_settings`.
@@ -87,8 +88,8 @@ under `kernel_settings`.
 ### Save a density grid and reuse it
 
 ```sh
-qcp_dens ESP -c initial.yaml --wfn water.fchk --surf surface.json --write-grid water-grid.npz -o initial.json --execute
-qcp_dens ESP -c switched.yaml --wfn water.fchk --surf surface.json --read-grid water-grid.npz --switch-radius 0.2 -o switched.json --execute
+qcp_dens ESP -c initial.yml --wfn water.fchk --surf surface.json --write-grid water-grid.npz -o initial.json --execute
+qcp_dens ESP -c switched.yml --wfn water.fchk --surf surface.json --read-grid water-grid.npz --switch-radius 0.2 -o switched.json --execute
 ```
 
 The archive holds integration coordinates in bohr, quadrature weights in bohr³,
@@ -187,14 +188,14 @@ job_targets:
 Omitting `job_targets.grid` uses the density quadrature for wavefunction jobs and the stored
 quadrature for checkpoint replay.
 
-This command writes the wave function, stockholder solution, and grid settings to `KLD.yaml`.
+This command writes the wave function, stockholder solution, and grid settings to `KLD.yml`.
 
 ```bash
 qcp_dens KLD --wfn water.fchk --part solution.json
 ```
 
 Running `qcp_dens kld` on its own writes the controller defaults to
-`KLD.yaml`. You can inspect them with `KLD_controller.default_kwargs()`.
+`KLD.yml`. You can inspect them with `KLD_controller.default_kwargs()`.
 The `wave_function` placeholder is `<fchk_file>` for a Gaussian formatted checkpoint.
 The `stockholder_weights` placeholder is `<stockholder_weight_file>` for the
 stockholder solution JSON. Quote placeholders passed on the command line, as in
@@ -204,13 +205,13 @@ Job keywords and command-line options accept either case.
 Use `-c` or `--config` to load the saved job directly. Add `--execute` to run it.
 
 ```bash
-qcp_dens -c KLD.yaml --execute
+qcp_dens -c KLD.yml --execute
 ```
 
 `--execute` runs the job once. Set `execute: true` in the YAML to run it whenever the
 configuration is loaded. You can also add `--execute` to the first command to create
 and run the job together. Relative paths in the YAML resolve from its directory,
-including the default result file `RESULTS_KLD.yaml`.
+including the default result file `RESULTS_KLD.yml`.
 
 
 For HORTON checkpoint replay, use `--density-file samples.npz --part solution.json`.

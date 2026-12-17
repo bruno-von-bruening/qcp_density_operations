@@ -38,4 +38,4 @@ def execute(config):
     targets = config.job_targets
     if any(config.is_placeholder(path) for path in (targets.multipoles, targets.grid)):
         raise ValueError("Provide job_targets.multipoles and job_targets.grid before executing MUL_ESP.")
-    calculate_esp_dmp(targets.multipoles, targets.grid, targets.ranks, ofile=config.output_file)
+    calculate_esp_dmp(targets.multipoles, targets.grid, targets.ranks, ofile=config.output_file, results_file="results.yml")

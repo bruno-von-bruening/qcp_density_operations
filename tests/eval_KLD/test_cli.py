@@ -25,7 +25,7 @@ def run_cli(cwd, *args, check=True):
 def test_execute_configures_and_executes_water_job(tmp_path):
     run_cli(tmp_path, "kld", "--wfn", WFN, f"--part={PART}", "--execute")
 
-    settings = yaml.safe_load((tmp_path / "KLD.yaml").read_text())
+    settings = yaml.safe_load((tmp_path / "KLD.yml").read_text())
     assert settings["job"] == "KLD"
     assert (tmp_path / settings["density_evaluation"]["wave_function"]).resolve() == WFN
     assert (tmp_path / settings["job_targets"]["stockholder_weights"]).resolve() == PART
@@ -42,13 +42,13 @@ def test_execute_configures_and_executes_water_job(tmp_path):
 def test_configure_then_execute_from_yaml(tmp_path):
     config_dir = tmp_path / "job"
     config_dir.mkdir()
-    config = config_dir / "water.yaml"
+    config = config_dir / "water.yml"
     run_cli(tmp_path, "Kld", "--wfn", WFN, "--part", PART, "--config", config)
     assert list(config_dir.iterdir()) == [config]
 
     settings = yaml.safe_load(config.read_text())
     settings.update(
-        job="kLd", execute=True, output_file="water-result.yaml",
+        job="kLd", execute=True, output_file="water-result.yml",
     )
     settings["job_targets"]["grid"] = {"radial": {"scheme": "becke", "points": 35, "scale": 1.5, "rmin": 0,
                          "quadrature": "gauss-legendre"},
@@ -56,13 +56,13 @@ def test_configure_then_execute_from_yaml(tmp_path):
     config.write_text(yaml.safe_dump(settings))
     run_cli(tmp_path, "-c", config)
 
-    result = KLDResult.model_validate(yaml.safe_load((config_dir / "water-result.yaml").read_text()))
+    result = KLDResult.model_validate(yaml.safe_load((config_dir / "water-result.yml").read_text()))
     assert result.kld_global == pytest.approx(0.03751282149181957, rel=1e-7)
 
 
 def test_save_and_replay_density(tmp_path):
     run_cli(tmp_path, "KLD", "--wfn", WFN, "--part", PART, "--save-density", "water-density.npz", "--execute")
-    config = tmp_path / "KLD.yaml"
+    config = tmp_path / "KLD.yml"
     settings = yaml.safe_load(config.read_text())
     result_file = tmp_path / settings["output_file"]
     result = KLDResult.model_validate(yaml.safe_load(result_file.read_text()))
@@ -85,7 +85,7 @@ def test_no_arguments_lists_job_keywords(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
-@pytest.mark.parametrize("relative_path", ["KLD.yaml", "jobs/draft job.yaml", "../draft job.yaml"])
+@pytest.mark.parametrize("relative_path", ["KLD.yml", "jobs/draft job.yml", "../draft job.yml"])
 def test_par_returns_controller_and_main_writes_template(tmp_path, capsys, monkeypatch, relative_path):
     work = tmp_path / "work"
     work.mkdir()
@@ -105,8 +105,8 @@ def test_par_returns_controller_and_main_writes_template(tmp_path, capsys, monke
 
 
 def test_main_loads_partial_yaml_using_controller_defaults(tmp_path, monkeypatch):
-    monkeypatch.setattr(KLD_controller, "__default_values__", {"output_file": "custom.yaml"})
-    path = tmp_path / "job.yaml"
+    monkeypatch.setattr(KLD_controller, "__default_values__", {"output_file": "custom.yml"})
+    path = tmp_path / "job.yml"
     path.write_text(yaml.safe_dump({"job": "KLD", "wave_function": str(WFN)}))
 
     config = cli.par(["-c", str(path)])
@@ -116,19 +116,19 @@ def test_main_loads_partial_yaml_using_controller_defaults(tmp_path, monkeypatch
     expected = KLD_controller.default_kwargs()
     expected["density_evaluation"]["wave_function"] = str(WFN)
     assert settings == expected
-    assert settings["output_file"] == "custom.yaml"
+    assert settings["output_file"] == "custom.yml"
     assert settings["job_targets"]["stockholder_weights"] == "<stockholder_weight_file>"
 
 
 def test_saved_config_requires_a_job(tmp_path):
-    path = tmp_path / "job.yaml"
+    path = tmp_path / "job.yml"
     path.write_text("execute: false\n")
     with pytest.raises(ValueError, match="Missing job"):
         cli.run_job(path)
 
 
 def test_main_selects_controller_from_yaml_job(tmp_path):
-    path = tmp_path / "job.yaml"
+    path = tmp_path / "job.yml"
     path.write_text("job: unsupported\n")
     with pytest.raises(ValueError, match="Unknown job 'unsupported'"):
         cli.run_job(str(path))
@@ -136,7 +136,7 @@ def test_main_selects_controller_from_yaml_job(tmp_path):
 
 
 def test_template_can_be_read_and_filled_incrementally(tmp_path):
-    config = tmp_path / "KLD.yaml"
+    config = tmp_path / "KLD.yml"
     run_cli(tmp_path, "KLD")
     settings = yaml.safe_load(config.read_text())
     assert settings == KLD_controller.example()
@@ -163,7 +163,7 @@ def test_template_can_be_read_and_filled_incrementally(tmp_path):
 def test_explicit_placeholder_is_preserved_in_another_directory(tmp_path):
     job_dir = tmp_path / "jobs"
     job_dir.mkdir()
-    config = job_dir / "draft.yaml"
+    config = job_dir / "draft.yml"
     run_cli(tmp_path, "KLD", "-c", config, "--part", "<placeholder>")
     settings = yaml.safe_load(config.read_text())
     expected = KLD_controller.example()
@@ -180,7 +180,7 @@ def test_explicit_placeholder_is_preserved_in_another_directory(tmp_path):
     assert list(job_dir.iterdir()) == [config]
 
 
-@pytest.mark.parametrize("args", [["unknown-job"], ["-c", "missing.yaml"], ["KLD", "--wfn", "missing.fchk"]])
+@pytest.mark.parametrize("args", [["unknown-job"], ["-c", "missing.yml"], ["KLD", "--wfn", "missing.fchk"]])
 def test_rejects_unknown_job_or_missing_files(tmp_path, args):
     result = run_cli(tmp_path, *args, check=False)
     assert result.returncode == 2
@@ -208,7 +208,7 @@ def test_hardware_and_kernel_overrides_roundtrip(tmp_path):
     run_cli(tmp_path, "kld", "--threads", "4", "--workers", "2", "--tile-size", "512",
             "--memory-limit", "8g")
     run_cli(tmp_path, "kld", "--threads", "6")
-    settings = yaml.safe_load((tmp_path / "KLD.yaml").read_text())
+    settings = yaml.safe_load((tmp_path / "KLD.yml").read_text())
     assert settings["hardware"] == {"threads": 6, "memory_limit": "8G"}
     assert settings["job_execution"]["workers"] == 2
     assert settings["job_execution"]["tile_size"] == 512

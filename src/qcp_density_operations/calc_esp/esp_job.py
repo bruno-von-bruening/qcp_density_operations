@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from qcp_density_operations.controller.base_controller import InputFile, MolecularDensitySettings, density_eval_controller
+from qcp_density_operations.controller.base_controller import InputFile, MolecularDensityController
 
 from .settings import ESPKernelSettings, RangeSeparationSettings, TileSize
 
@@ -25,10 +25,9 @@ class ESPExecution(BaseModel):
     tile_size: TileSize | None = None
 
 
-class ESPJob(density_eval_controller):
-    density_evaluation: MolecularDensitySettings = MolecularDensitySettings()
+class ESPJob(MolecularDensityController):
     legacy_fields = {
-        **density_eval_controller.legacy_fields,
+        **MolecularDensityController.legacy_fields,
         "job_execution.read_grid": "density_evaluation.density_file",
         "job_execution.write_grid": "density_evaluation.save_density",
     }
@@ -56,9 +55,6 @@ CONTROLLER = ESPJob
 
 def add_arguments(parser, input_path):
     parser.add_argument("--surf", dest="job_targets.surfaces", type=input_path, nargs="+")
-    cache = parser.add_mutually_exclusive_group()
-    cache.add_argument("--read-grid", "--density-file", dest="density_evaluation.density_file", type=input_path)
-    cache.add_argument("--write-grid", "--save-density", dest="density_evaluation.save_density", type=input_path)
     parser.add_argument("--engine", dest="job_execution.engine", choices=("fortran", "numpy"))
     parser.add_argument("--tile-size", dest="job_execution.tile_size", type=int)
     parser.add_argument("--switch-radius", dest="job_targets.range_separation.radius_bohr", type=float)

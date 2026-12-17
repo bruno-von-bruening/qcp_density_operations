@@ -1,7 +1,11 @@
-from typing import Annotated
+from typing import Annotated, Literal, get_args
 
 import numpy as np
 from pydantic import BeforeValidator
+
+
+DensityBackend = Literal["auto", "native", "gbasis"]
+DENSITY_BACKENDS = get_args(DensityBackend)
 
 
 def check_float_list(input):

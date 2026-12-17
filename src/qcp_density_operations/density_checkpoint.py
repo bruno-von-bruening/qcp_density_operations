@@ -13,6 +13,8 @@ import iodata
 import numpy as np
 import yaml
 
+from qcp_density_operations.util.environment import DENSITY_BACKENDS
+
 from .density_eval import DensityEvaluator
 from .grid_settings import MolecularGridSettings, grid_array_hash, grid_config_hash
 
@@ -34,8 +36,13 @@ def density_package_metadata(package):
 
 def grid_arrays(mol, grid):
     # Keep molecular and atomic quadratures in native HORTON part-gen format.
-    arrays = dict(atnums=mol.atnums, atcorenums=mol.atcorenums, atcoords=mol.atcoords,
-                  points=grid.points, weights=grid.weights, aim_weights=grid.aim_weights,
+    return dict(atnums=mol.atnums, atcorenums=mol.atcorenums, atcoords=mol.atcoords,
+                **quadrature_arrays(grid))
+
+
+def quadrature_arrays(grid):
+    """Named arrays shared by the checkpoint writer and replay validation."""
+    arrays = dict(points=grid.points, weights=grid.weights, aim_weights=grid.aim_weights,
                   atom_idxs=grid.indices)
     for index, atom in enumerate(grid.atgrids):
         prefix = f"atom{index}/"
@@ -71,6 +78,19 @@ def write_density_checkpoint(mol, grid, rho, settings, source_hash, evaluator, *
             staging.unlink(missing_ok=True)
 
 
+def wavefunction_digest(wave_function, *, snapshot=None):
+    """Hash unpacked wavefunction bytes and optionally stage the same bytes for IOData."""
+    path = pathlib.Path(wave_function)
+    opener = {".gz": gzip.open, ".xz": lzma.open}.get(path.suffix.lower(), open)
+    digest = hashlib.sha256()
+    with opener(path, "rb") as source:
+        while chunk := source.read(1024 * 1024):
+            digest.update(chunk)
+            if snapshot is not None:
+                snapshot.write(chunk)
+    return digest.hexdigest()
+
+
 def prepare_density_checkpoint(fchk, grid, output, *, block_size=None, max_threads=None, on_first_batch=None,
                                backend="auto", use_occupied_orbitals=False):
     """Write a portable NPZ, calling on_first_batch(completed_points) after the first batch."""
@@ -82,15 +102,11 @@ def prepare_density_checkpoint(fchk, grid, output, *, block_size=None, max_threa
         if value is not None and (isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 1):
             raise ValueError(f"{name} must be a positive integer")
     settings = MolecularGridSettings.model_validate(grid)
-    opener = {".gz": gzip.open, ".xz": lzma.open}.get(path.suffix.lower(), open)
-    digest = hashlib.sha256()
-    # Hash and load the same unpacked snapshot, including for a plain FCHK.
+    # Load exactly the unpacked bytes used for the provenance hash.
     with tempfile.TemporaryDirectory() as directory:
         plain = pathlib.Path(directory) / "source.fchk"
-        with opener(path, "rb") as source, plain.open("wb") as staged:
-            while chunk := source.read(1024 * 1024):
-                digest.update(chunk)
-                staged.write(chunk)
+        with plain.open("wb") as staged:
+            source_hash = wavefunction_digest(path, snapshot=staged)
         mol = iodata.load_one(str(plain))
     matrix = None
     key = "occupied_orbitals"
@@ -129,7 +145,7 @@ def prepare_density_checkpoint(fchk, grid, output, *, block_size=None, max_threa
         provenance["max_threads"] = int(max_threads)
     output.parent.mkdir(parents=True, exist_ok=True)
     return write_density_checkpoint(mol, quadrature, density, settings.model_dump(),
-                                    digest.hexdigest(), provenance, output=output)
+                                    source_hash, provenance, output=output)
 
 
 def main():
@@ -139,7 +155,7 @@ def main():
     parser.add_argument("--output", required=True, type=pathlib.Path)
     parser.add_argument("--block-size", type=int, help="Points per density batch (default: provider selects)")
     parser.add_argument("--max-threads", type=int, help="Upper bound on native density evaluation threads")
-    parser.add_argument("--backend", choices=("auto", "native", "gbasis"), default="auto")
+    parser.add_argument("--backend", choices=DENSITY_BACKENDS, default="auto")
     parser.add_argument("--use-occupied-orbitals", action="store_true",
                         help="Construct density from restricted orbital occupations and coefficients")
     args = parser.parse_args()

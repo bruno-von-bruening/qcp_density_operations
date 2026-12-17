@@ -108,7 +108,7 @@ def test_controller_grid_settings_round_trip(tmp_path):
                          "quadrature": "gauss-legendre"},
               "angular": {"scheme": "pruned", "preset": "coarse"}, "rotate": 37},
     )
-    job_file = str(tmp_path / "kld.yaml")
+    job_file = str(tmp_path / "kld.yml")
     job.write(job_file)
     saved_job = KLD_controller(input=job_file)
     assert saved_job.model_dump() == job.model_dump()

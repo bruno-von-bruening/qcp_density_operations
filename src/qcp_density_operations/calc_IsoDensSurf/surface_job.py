@@ -44,5 +44,5 @@ def execute(config):
         config.require_wave_function(), iso_dens=[targets.iso_density], do_plot=execution.plot,
         grid_spacing=[targets.grid_spacing], output_name=config.output_file,
         density_options=config.density_evaluation.evaluator_options(config.hardware.threads),
-        report_file="results.yaml",
+        report_file="results.yml",
     )

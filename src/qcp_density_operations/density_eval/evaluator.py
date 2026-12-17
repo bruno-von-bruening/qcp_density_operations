@@ -9,6 +9,8 @@ from gbasis.evals.density import evaluate_density, evaluate_density_laplacian
 from gbasis.wrappers import from_iodata
 from threadpoolctl import ThreadpoolController
 
+from qcp_density_operations.util.environment import DENSITY_BACKENDS
+
 from .defaults import choose_density_settings, positive_integer
 from .native import TILE_SIZE, NativeDensity, load_kernel, occupied_factors
 
@@ -52,7 +54,7 @@ class DensityEvaluator:
 
     def __init__(self, molecule, *, density_matrix=None, max_threads=None, batch_size=None,
                  backend="auto", use_occupied_orbitals=False):
-        if backend not in ("auto", "native", "gbasis"):
+        if backend not in DENSITY_BACKENDS:
             raise ValueError("backend must be auto, native or gbasis")
         self._factors = None
         if use_occupied_orbitals:

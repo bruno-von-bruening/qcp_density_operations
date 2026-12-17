@@ -1,23 +1,9 @@
 """Read the density and verify the atom-centered quadrature of a HORTON checkpoint."""
-import gzip
-import hashlib
-import lzma
-from pathlib import Path
-
 import numpy as np
 import yaml
 
+from qcp_density_operations.density_checkpoint import quadrature_arrays, wavefunction_digest
 from qcp_density_operations.grid_settings import MolecularGridSettings, grid_array_hash, grid_config_hash
-
-
-def wavefunction_digest(wave_function):
-    path = Path(wave_function)
-    opener = {".gz": gzip.open, ".xz": lzma.open}.get(path.suffix.lower(), open)
-    digest = hashlib.sha256()
-    with opener(path, "rb") as source:
-        while chunk := source.read(1024 * 1024):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def read_samples(filename, wave_function, requested_grid):
@@ -42,17 +28,8 @@ def read_samples(filename, wave_function, requested_grid):
 
         # Reconstruct qc-grid shell integration helpers and verify exact point ordering.
         grid = settings.build(archive["atnums"], archive["atcoords"], store=True)
-        keys = ["atnums", "atcorenums", "atcoords", "points", "weights", "aim_weights", "atom_idxs"]
-        expected = {"points": grid.points, "weights": grid.weights, "aim_weights": grid.aim_weights,
-                    "atom_idxs": grid.indices}
-        for index, atom in enumerate(grid.atgrids):
-            for suffix, array in (("points", atom.points), ("weights", atom.weights),
-                                  ("shell_idxs", atom.indices), ("rgrid/points", atom.rgrid.points),
-                                  ("rgrid/weights", atom.rgrid.weights)):
-                key = f"atom{index}/{suffix}"
-                keys.append(key)
-                expected[key] = array
-        arrays = {key: archive[key] for key in keys}
+        expected = quadrature_arrays(grid)
+        arrays = {key: archive[key] for key in ("atnums", "atcorenums", "atcoords", *expected)}
         verify("grid_sha256", grid_array_hash(arrays))
         if any(not np.array_equal(array, arrays[key]) for key, array in expected.items()):
             raise ValueError("Checkpoint grid arrays differ from the configured quadrature")

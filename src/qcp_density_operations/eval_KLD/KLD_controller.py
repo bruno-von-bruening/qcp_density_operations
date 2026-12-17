@@ -3,13 +3,13 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, field_validator
 from qcp_global_utils.parser.parser import is_placeholder
 
-from qcp_density_operations.controller.base_controller import InputFile, MolecularDensitySettings, PositiveCount, density_eval_controller
+from qcp_density_operations.controller.base_controller import InputFile, MolecularDensityController, PositiveCount
 from qcp_density_operations.grid_settings import MolecularGridSettings
 
 
 class KLDTargets(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    stockholder_weights: InputFile = density_eval_controller.make_placeholder("stockholder_weight_file")
+    stockholder_weights: InputFile = MolecularDensityController.make_placeholder("stockholder_weight_file")
     grid: MolecularGridSettings | None = None
 
 
@@ -19,17 +19,16 @@ class KLDExecution(BaseModel):
     tile_size: PositiveCount = 8192
 
 
-class KLD_controller(density_eval_controller):
+class KLD_controller(MolecularDensityController):
     """Density evaluation with a stockholder partition and a KLD result file."""
 
-    density_evaluation: MolecularDensitySettings = MolecularDensitySettings()
     job: Literal["KLD"] = "KLD"
     job_targets: KLDTargets = KLDTargets()
     job_execution: KLDExecution = KLDExecution()
-    output_file: str = "RESULTS_KLD.yaml"
+    output_file: str = "RESULTS_KLD.yml"
 
     legacy_fields = {
-        **density_eval_controller.legacy_fields,
+        **MolecularDensityController.legacy_fields,
         "stockholder_weights": "job_targets.stockholder_weights",
         "density_file": "density_evaluation.density_file",
         "job_targets.density_file": "density_evaluation.density_file",

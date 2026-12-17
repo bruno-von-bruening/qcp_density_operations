@@ -132,7 +132,7 @@ def calc_esp(
             tmp_inp.remove_tmp()
             print(f"Removed temporary file {tmp_inp.file}")
             raise Exception(ex) from ex
-    with open('results.yaml','w') as wr:
+    with open('results.yml','w') as wr:
         results.update({'timings':tracker.timings_dic(),'info':tracker.info_dic()})
         yaml.dump(results, wr)
     return esp

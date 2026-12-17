@@ -3,22 +3,15 @@
 import logging
 from contextlib import contextmanager
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
-import yaml
+from qcp_global_utils.environment.file_handling import dump_content_to_file
 from qcp_global_utils.shell_processes.process_resources import monitor_process_resources
 
 
-def _write_report(path, usage):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    stream = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
-    staged = Path(stream.name)
-    try:
-        with stream:
-            yaml.safe_dump(usage, stream, sort_keys=False)
-        staged.replace(path)
-    finally:
-        staged.unlink(missing_ok=True)
+def wall_seconds(tracker):
+    periods = tracker.timings_dic()["timings"]
+    return {**{item["end_key"]: item["duration"] for item in periods},
+            "total": tracker.info_dic()["elapsed_time"]}
 
 
 @contextmanager
@@ -35,7 +28,8 @@ def monitor_job(config_path):
     finally:
         if usage:
             try:
-                _write_report(path, usage)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                dump_content_to_file(usage, str(path))
             except Exception:
                 if not failed:
                     raise

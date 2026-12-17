@@ -1,5 +1,4 @@
 """Execute a configured KLD calculation inside a shared process-tree memory scope."""
-import json
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,19 +10,19 @@ from .eval_KLD import KLDResult, eval_KLD
 
 
 def scoped_result(job, threads, workers):
-    from qcp_global_utils.shell_processes.memory_scope import run_in_memory_scope
+    from qcp_density_operations.cli import execute_job
 
-    settings = job.model_dump(mode="json")
-    limit = settings["hardware"].pop("memory_limit")
-    if threads is not None:
-        settings["hardware"]["threads"] = threads
-    if workers is not None:
-        settings["job_execution"]["workers"] = workers
+    # Use the same child process and thread limits as a configured CLI run.
+    # A private result file lets the Python API return a model without modifying the job.
     with TemporaryDirectory() as directory:
-        config, result = (Path(directory) / name for name in ("job.json", "result.yaml"))
-        config.write_text(json.dumps(settings))
-        run_in_memory_scope([sys.executable, "-m", "qcp_density_operations.eval_KLD.memory_job",
-                             str(config), str(result)], limit)
+        result = Path(directory) / "result.yml"
+        settings = job.model_dump(mode="json")
+        settings["output_file"] = str(result)
+        if threads is not None:
+            settings["hardware"]["threads"] = threads
+        if workers is not None:
+            settings["job_execution"]["workers"] = workers
+        execute_job(KLD_controller.model_validate(settings))
         return KLDResult.model_validate(yaml.safe_load(result.read_text()))
 
 

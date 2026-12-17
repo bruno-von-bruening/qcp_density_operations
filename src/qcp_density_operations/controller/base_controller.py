@@ -1,9 +1,12 @@
-from typing import Annotated, ClassVar, Literal
+from pathlib import Path
+from typing import Annotated, ClassVar
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, WrapValidator, field_validator, model_validator
 from qcp_global_utils.parser.parser import controller_model, is_placeholder
 from qcp_global_utils.pydantic.pydantic import pdtc_file
+
+from qcp_density_operations.util.environment import DENSITY_BACKENDS, DensityBackend
 
 
 def _allow_placeholder(value, validate_file):
@@ -33,7 +36,7 @@ class HardwareSettings(BaseModel):
 class DensityEvaluationSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     wave_function: InputFile | None = controller_model.make_placeholder("fchk_file")
-    backend: Literal["auto", "native", "gbasis"] = "auto"
+    backend: DensityBackend = "auto"
     batch_size: PositiveCount | None = None
 
     def evaluator_options(self, threads):
@@ -61,6 +64,13 @@ class JobController(controller_model, validate_assignment=True):
     hardware: HardwareSettings = HardwareSettings()
     execute: bool = Field(False, description="Execute the configured job when invoked by qcp_dens")
 
+    @property
+    def file_path(self):
+        return str(Path(self.directory) / (self.filename or f"{type(self).__name__}.yml"))
+
+    def write(self, output_file=None):
+        return super().write(output_file or f"{type(self).__name__}_example.yml")
+
     @staticmethod
     def _ordered_settings(settings):
         first = ("job", "job_targets", "job_execution", "density_evaluation")
@@ -78,7 +88,7 @@ class JobController(controller_model, validate_assignment=True):
     @classmethod
     def write_example(cls, output_file=None):
         if output_file is None:
-            output_file = f"{cls.__name__}_example.yaml"
+            output_file = f"{cls.__name__}_example.yml"
         with open(output_file, "w", encoding="utf-8") as stream:
             yaml.safe_dump(cls.example(), stream, sort_keys=False)
         return output_file
@@ -123,11 +133,19 @@ class density_eval_controller(JobController):
         return self.source_file
 
 
+class MolecularDensityController(density_eval_controller):
+    density_evaluation: MolecularDensitySettings = MolecularDensitySettings()
+
+
 def add_common_arguments(parser, input_path, controller):
     if issubclass(controller, density_eval_controller):
         parser.add_argument("--wfn", dest="density_evaluation.wave_function", type=input_path, metavar="<fchk_file>")
-        parser.add_argument("--backend", dest="density_evaluation.backend", choices=("auto", "native", "gbasis"))
+        parser.add_argument("--backend", dest="density_evaluation.backend", choices=DENSITY_BACKENDS)
         parser.add_argument("--batch-size", dest="density_evaluation.batch_size", type=int)
+    if issubclass(controller, MolecularDensityController):
+        cache = parser.add_mutually_exclusive_group()
+        cache.add_argument("--density-file", "--read-grid", dest="density_evaluation.density_file", type=input_path)
+        cache.add_argument("--save-density", "--write-grid", dest="density_evaluation.save_density", type=input_path)
     parser.add_argument("--threads", dest="hardware.threads", type=int)
     parser.add_argument("--memory-limit", dest="hardware.memory_limit")
     parser.add_argument("-o", "--output-file", dest="output_file")

@@ -56,7 +56,7 @@ def par(argv=None) -> JobController | Path:
         parser.error("Provide a job keyword or a saved config with -c/--config.")
     if keyword is None and not remaining and not execute:
         return path
-    return load_controller(path or Path(f"{keyword}.yaml"), keyword=keyword, arguments=remaining, execute=execute)
+    return load_controller(path or Path(f"{keyword}.yml"), keyword=keyword, arguments=remaining, execute=execute)
 
 
 def read_config(path):
@@ -170,7 +170,7 @@ def execute_job(config):
     settings = config.model_dump(mode="json")
     settings["hardware"]["memory_limit"] = None
     with TemporaryDirectory() as directory:
-        payload = Path(directory) / "job.yaml"
+        payload = Path(directory) / "job.yml"
         payload.write_text(yaml.safe_dump(settings, sort_keys=False))
         # The scope inherits the original job directory for relative inputs and outputs.
         command = [
