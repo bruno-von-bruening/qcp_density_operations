@@ -3,6 +3,10 @@ import os
 import time
 from functools import partial
 
+import yaml
+
+from qcp_density_operations.density_eval import DensityEvaluator
+
 import numpy as np
 from gbasis.evals.density import evaluate_density as gbasis_eval_dens
 from gbasis.wrappers import from_iodata
@@ -174,7 +178,8 @@ def drop_data(results, output_name, mol_data, real_verts_coor, faces, grid_dens,
 
 @validate_call
 def IsoDensSurf(
-    fchk_file: pdtc_file, grid_spacing:my_list_float|None=None, iso_dens:my_list_float|None=[0.001], do_plot=False, faces=None, drop=True, output_name=None, test=False
+    fchk_file: pdtc_file, grid_spacing:my_list_float|None=None, iso_dens:my_list_float|None=[0.001], do_plot=False, faces=None, drop=True, output_name=None, test=False,
+    *, density_options: dict | None = None, report_file="results.json",
 ):
     start=time.time()
     def process_grid_spacings(grid_spacing, iso_dens):
@@ -251,7 +256,10 @@ def IsoDensSurf(
             ### Evaluate density
             start=time.time()
             slice_size=5e+4
-            rho=evaluate_density(mol_data, grid, slice_size=slice_size)
+            if density_options is None:
+                rho = evaluate_density(mol_data, grid, slice_size=slice_size)
+            else:
+                rho = DensityEvaluator(mol_data, **density_options).evaluate(grid)
             print(f"Eval dens (grid_dens={grid_dens}): {time.time()-start}")
 
             ### Marching cubes for the given density
@@ -294,8 +302,11 @@ def IsoDensSurf(
                     else:
                         output_name_gen=output_name
                     results=drop_data(results, output_name, mol_data, real_verts_coor, faces, grid_dens, isod, fchk_file)
-        with open('results.json','w') as wr:        
-            json.dump(results, wr)
+        with open(report_file, "w") as wr:
+            if str(report_file).endswith((".yaml", ".yml")):
+                yaml.safe_dump(results, wr)
+            else:
+                json.dump(results, wr)
         print(f"Took {time.time()-start} seconds")
 
         return real_verts_coor, faces

@@ -15,21 +15,38 @@ Using the qc-grid[^1] and qc-basis[^2] packages for density evaluations.
 ## Command line
 
 Use `qcp_dens` after installation or `python -m qcp_density_operations` with the
-package on your Python path. Run `qcp_dens --help` for the command list or `qcp_dens ISODENS --help`
-for the surface options. These four commands execute immediately.
+package on your Python path. Run a job keyword by itself to write its YAML
+template, or use `JOB --help` to see its argparse options. `--execute` runs the
+job once. You can also set `execute: true` in the YAML. Paths in a saved job
+resolve from the directory containing the YAML file.
 
 ```bash
-qcp_dens ISODENS water.fchk --iso_dens 0.001 --grid_spacing 0.2 -o surface.json
-qcp_dens ESP --dens water.fchk --surf surface.json -o esp.json
-OMP_NUM_THREADS=4 qcp_dens ESP --dens water.fchk --surf surface.json --tile-size 128 -o esp-tiled.json
-qcp_dens MUL_ESP --mom water.mom --grid surface.json -o multipole-map.json
+qcp_dens ISODENS_SURF
+qcp_dens -c ISODENS_SURF.yaml --wfn water.fchk -o surface.json --execute
+qcp_dens ESP --wfn water.fchk --surf surface.json -o esp.json --execute
+qcp_dens MUL_ESP --mom water.mom --grid surface.json -o multipole-map.json --execute
+qcp_dens KLD --wfn water.fchk --part solution.json --execute
 qcp_dens EXPORT --in-place -f install/qcp_dens_env.yml
 ```
 
+Job YAML files share `hardware`, with optional `threads` and `memory_limit`.
+KLD and ESP can read previously evaluated molecular-grid densities with
+`density_evaluation.density_file` or retain a newly computed density with
+`density_evaluation.save_density`. Both take a file path and default to null.
+The corresponding CLI options are `--density-file` and `--save-density`.
+KLD uses the HORTON density checkpoint format, and ESP uses its own grid archive.
+The memory cap uses a systemd user scope when set. Jobs that evaluate electron
+density share `density_evaluation`, with `wave_function`, `backend`, and
+`batch_size`. Each job specifies the desired result and how to compute it under
+its own `job_targets` and, where applicable, `job_execution`. Job runs write a YAML result report
+and any mesh or map files. During execution, the same process-tree monitor used
+by qcp_run_horton samples the job and its children. After success or a calculation
+error it writes elapsed time, CPU load and sampled resident memory to
+`results_supp/<config-stem>_resources.yml` beside the job configuration.
+
 For Fortran ESP, pass `--tile-size N` on the command line or `settings=ESPKernelSettings(tile_size=N)` to
 `calc_esp` or `esp_rho_calc` to process N surface vertices per tile. Omitting
-the option uses the original kernel. Set `OMP_NUM_THREADS` to control parallel
-tiles. Rebuild the native library when updating an existing installation.
+the option uses the original kernel. Use `hardware.threads` or `--threads` to control parallel tiles. Rebuild the native library when updating an existing installation.
 
 For a baseline comparison, run the same FCHK and surface with the same
 thread settings. Omit `--tile-size` for the untiled Fortran calculation,
@@ -41,32 +58,37 @@ in a separate checkout.
 
 `ESPKernelSettings` holds the engine, tile size and an optional
 `RangeSeparationSettings` model. Both are available from
-`qcp_density_operations.calc_esp`. The [example ESP settings](examples/esp-settings.yaml)
-enable range separation and show all of the Becke switch parameters.
+`qcp_density_operations.calc_esp`. The example below enables range separation
+and shows all of the Becke switch parameters.
 
 ```yaml
-engine: fortran
-tile_size: 128
-range_separation:
-  switch: becke
-  onset_bohr: 0.0
-  radius_bohr: 0.2
-  iterations: 1
-  density_order: 0
+job: ESP
+job_targets:
+  surfaces: [surface.json]
+  range_separation:
+    switch: becke
+    onset_bohr: 0.0
+    radius_bohr: 0.2
+    iterations: 1
+    density_order: 0
+job_execution:
+  engine: fortran
+  tile_size: 128
+density_evaluation:
+  wave_function: water.fchk
 ```
 
-Run `qcp_dens ESP --dens water.fchk --surf surface.json --settings examples/esp-settings.yaml`.
-Explicit CLI options override individual YAML fields, so adding `--tile-size 32`
-or `--switch-iterations 2` changes just that setting. An empty mapping (`{}`)
-selects unswitched, untiled Fortran. In Python, pass the model as `settings=`
-to `calc_esp` or `esp_rho_calc`. The ESP report records the effective options
+Save the YAML as `ESP.yaml`, supply the input paths, and run
+`qcp_dens -c ESP.yaml --execute`. Explicit CLI options override individual YAML fields. In Python, pass
+the model as `settings=` to `calc_esp` or `esp_rho_calc`.
+The ESP report records the effective options
 under `kernel_settings`.
 
 ### Save a density grid and reuse it
 
 ```sh
-qcp_dens ESP --dens water.fchk --surf surface.json --write-grid water-grid.npz -o initial.json
-qcp_dens ESP --dens water.fchk --surf surface.json --read-grid water-grid.npz --settings examples/esp-settings.yaml -o switched.json
+qcp_dens ESP -c initial.yaml --wfn water.fchk --surf surface.json --write-grid water-grid.npz -o initial.json --execute
+qcp_dens ESP -c switched.yaml --wfn water.fchk --surf surface.json --read-grid water-grid.npz --switch-radius 0.2 -o switched.json --execute
 ```
 
 The archive holds integration coordinates in bohr, quadrature weights in bohr³,
@@ -152,16 +174,17 @@ a Psi4 environment with writable scratch and one BLAS thread.
 
 ## KLD jobs
 
-Set the molecular quadrature under `grid` in the job YAML. For example:
+Set the molecular quadrature under `job_targets.grid` in the job YAML. For example:
 
 ```yaml
-grid:
-  radial: {scheme: becke, points: 35, scale: 1.5, rmin: 0, quadrature: gauss-legendre}
-  angular: {scheme: pruned, preset: coarse}
-  rotate: 37
+job_targets:
+  grid:
+    radial: {scheme: becke, points: 35, scale: 1.5, rmin: 0, quadrature: gauss-legendre}
+    angular: {scheme: pruned, preset: coarse}
+    rotate: 37
 ```
 
-Omitting `grid` uses the density quadrature for wavefunction jobs and the stored
+Omitting `job_targets.grid` uses the density quadrature for wavefunction jobs and the stored
 quadrature for checkpoint replay.
 
 This command writes the wave function, stockholder solution, and grid settings to `KLD.yaml`.
@@ -194,13 +217,14 @@ For HORTON checkpoint replay, use `--density-file samples.npz --part solution.js
 The FCHK is optional for replay. KLD accepts hardware and kernel settings in the job YAML.
 
 ```yaml
-hardware_setup:
-  num_threads: 4
-  memory_limit: 8G
-kernel_settings:
+job_execution:
   workers: 2
   tile_size: 8192
-  density_block_size: null
+density_evaluation:
+  batch_size: null
+hardware:
+  threads: 4
+  memory_limit: 8G
 ```
 
 The example runs two concurrent tile workers with up to two OpenMP threads per

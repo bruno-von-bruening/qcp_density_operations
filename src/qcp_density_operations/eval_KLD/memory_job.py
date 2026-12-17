@@ -14,11 +14,11 @@ def scoped_result(job, threads, workers):
     from qcp_global_utils.shell_processes.memory_scope import run_in_memory_scope
 
     settings = job.model_dump(mode="json")
-    limit = settings["hardware_setup"].pop("memory_limit")
+    limit = settings["hardware"].pop("memory_limit")
     if threads is not None:
-        settings["hardware_setup"]["num_threads"] = threads
+        settings["hardware"]["threads"] = threads
     if workers is not None:
-        settings["kernel_settings"]["workers"] = workers
+        settings["job_execution"]["workers"] = workers
     with TemporaryDirectory() as directory:
         config, result = (Path(directory) / name for name in ("job.json", "result.yaml"))
         config.write_text(json.dumps(settings))

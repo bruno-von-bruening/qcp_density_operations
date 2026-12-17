@@ -1,10 +1,9 @@
-from typing import Annotated
+from typing import Annotated, ClassVar, Literal
 
-from pydantic import Field, PrivateAttr, WrapValidator
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, WrapValidator, field_validator, model_validator
 from qcp_global_utils.parser.parser import controller_model, is_placeholder
 from qcp_global_utils.pydantic.pydantic import pdtc_file
-
-from qcp_density_operations.grid_settings import MolecularGridSettings
 
 
 def _allow_placeholder(value, validate_file):
@@ -14,18 +13,121 @@ def _allow_placeholder(value, validate_file):
 
 
 InputFile = Annotated[pdtc_file, WrapValidator(_allow_placeholder)]
+PositiveCount = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
 
 
-class density_eval_controller(controller_model, validate_assignment=True):
-    """Wave function and molecular integration grid settings for density evaluation."""
+class HardwareSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    threads: PositiveCount | None = None
+    memory_limit: str | None = None
 
-    # These apply to the current CLI invocation and are excluded from the job YAML.
+    @field_validator("memory_limit", mode="before")
+    @classmethod
+    def normalize_limit(cls, value):
+        if value is None:
+            return None
+        from qcp_global_utils.shell_processes.memory_scope import validate_memory_limit
+        return validate_memory_limit(value)
+
+
+class DensityEvaluationSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    wave_function: InputFile | None = controller_model.make_placeholder("fchk_file")
+    backend: Literal["auto", "native", "gbasis"] = "auto"
+    batch_size: PositiveCount | None = None
+
+    def evaluator_options(self, threads):
+        return dict(backend=self.backend, batch_size=self.batch_size, max_threads=threads)
+
+
+class MolecularDensitySettings(DensityEvaluationSettings):
+    density_file: InputFile | None = None
+    save_density: str | None = None
+
+    @model_validator(mode="after")
+    def check_density_files(self):
+        if self.density_file and self.save_density:
+            raise ValueError("Choose either density_file or save_density")
+        return self
+
+
+class JobController(controller_model, validate_assignment=True):
+    """Reusable settings for configured jobs."""
+
     _execute_once: bool = PrivateAttr(default=False)
     _write_config: bool = PrivateAttr(default=True)
+    legacy_fields: ClassVar[dict[str, str]] = {}
 
-    wave_function: InputFile = Field(
-        controller_model.make_placeholder("fchk_file"),
-        description="Gaussian formatted checkpoint (.fchk) file containing the wave function",
-    )
+    hardware: HardwareSettings = HardwareSettings()
     execute: bool = Field(False, description="Execute the configured job when invoked by qcp_dens")
-    grid: MolecularGridSettings | None = None
+
+    @staticmethod
+    def _ordered_settings(settings):
+        first = ("job", "job_targets", "job_execution", "density_evaluation")
+        last = ("execute", "hardware")
+        middle = [key for key in settings if key not in first and key not in last]
+        return {key: settings[key] for key in (*first, *middle, *last) if key in settings}
+
+    def model_dump(self, **kwargs):
+        return self._ordered_settings(super().model_dump(**kwargs))
+
+    @classmethod
+    def example(cls, exclude=None, **kwargs):
+        return cls._ordered_settings(super().example(exclude=exclude, **kwargs))
+
+    @classmethod
+    def write_example(cls, output_file=None):
+        if output_file is None:
+            output_file = f"{cls.__name__}_example.yaml"
+        with open(output_file, "w", encoding="utf-8") as stream:
+            yaml.safe_dump(cls.example(), stream, sort_keys=False)
+        return output_file
+
+    @classmethod
+    def normalize_settings(cls, settings):
+        if not isinstance(settings, dict):
+            return settings
+        settings = dict(settings)
+        for old, path in cls.legacy_fields.items():
+            source = settings
+            if "." in old:
+                parent, old = old.split(".")
+                if not isinstance(settings.get(parent), dict):
+                    continue
+                source = settings[parent] = dict(settings[parent])
+            if old in source:
+                section, field = path.split(".")
+                value = source.pop(old)
+                current = dict(settings.get(section, {}))
+                current.setdefault(field, value)
+                settings[section] = current
+        return settings
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_legacy_settings(cls, settings):
+        return cls.normalize_settings(settings)
+
+class density_eval_controller(JobController):
+    density_evaluation: DensityEvaluationSettings = DensityEvaluationSettings()
+    legacy_fields = {"wave_function": "density_evaluation.wave_function"}
+
+    @property
+    def source_file(self):
+        path = self.density_evaluation.wave_function
+        return None if path is None or is_placeholder(path) else path
+
+    def require_wave_function(self):
+        if self.source_file is None:
+            raise ValueError("Provide density_evaluation.wave_function before executing this job.")
+        return self.source_file
+
+
+def add_common_arguments(parser, input_path, controller):
+    if issubclass(controller, density_eval_controller):
+        parser.add_argument("--wfn", dest="density_evaluation.wave_function", type=input_path, metavar="<fchk_file>")
+        parser.add_argument("--backend", dest="density_evaluation.backend", choices=("auto", "native", "gbasis"))
+        parser.add_argument("--batch-size", dest="density_evaluation.batch_size", type=int)
+    parser.add_argument("--threads", dest="hardware.threads", type=int)
+    parser.add_argument("--memory-limit", dest="hardware.memory_limit")
+    parser.add_argument("-o", "--output-file", dest="output_file")

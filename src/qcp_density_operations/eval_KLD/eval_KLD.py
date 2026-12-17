@@ -23,12 +23,14 @@ from qcp_objects.objects.isa import Stockholder_Partitioning
 from qcp_global_utils.pydantic.pydantic import pdtc_file
 from qcp_density_operations.density_eval import DensityEvaluator
 from qcp_density_operations.grid_settings import MolecularGridSettings
-from qcp_density_operations.eval_KLD.KLD_controller import KLD_controller, ThreadCount
+from qcp_density_operations.controller.base_controller import PositiveCount
+from qcp_density_operations.eval_KLD.KLD_controller import KLD_controller
 from qcp_density_operations.objects.density_grid import DensityOnGrid, load_molecule
 from qcp_density_operations.util.import_helper import myBM
 
 
-from .checkpoint import read_samples
+from qcp_density_operations.density_checkpoint import write_density_checkpoint
+from .checkpoint import read_samples, wavefunction_digest
 from .gaussian_fit import GaussianFit
 from .kernel import gaussian_tile, site_integrals, weighted_terms
 
@@ -206,7 +208,7 @@ def _native_integrals(part, grid, reference, fit, blocks, tile_size, threads, wo
 def eval_KLD(
     part: Union[KLD_controller, Stockholder_Partitioning, pdtc_file],
     dens: Union[DensityOnGrid, tuple[Grid, Union[np.ndarray, list[float]]], pdtc_file, None] = None,
-    *, threads: ThreadCount | None = None, workers: ThreadCount | None = None,
+    *, threads: PositiveCount | None = None, workers: PositiveCount | None = None,
 ) -> KLDResult:
     """Integrate KLD using a stockholder partition or its solution JSON file.
     Supply a molecular file, a (qc-grid Grid, density values) pair, or a DensityOnGrid.
@@ -220,11 +222,11 @@ def eval_KLD(
         if dens is not None:
             raise ValueError("A KLD_controller already specifies the wave_function.")
         job.require_inputs()
-        dens = job.wave_function
-        part = job.stockholder_weights
+        dens = job.source_file
+        part = job.job_targets.stockholder_weights
     elif dens is None:
         raise ValueError("A stockholder partition requires a density input.")
-    if job and job.hardware_setup.memory_limit:
+    if job and job.hardware.memory_limit:
         from .memory_job import scoped_result
         return scoped_result(job, threads, workers)
     with monitor_process_resources() as usage:
@@ -234,13 +236,13 @@ def eval_KLD(
 
 
 def _integrate(part, dens, job, threads, workers):
-    tile_size = job.kernel_settings.tile_size if job else _TILE_POINTS
-    threads = threads or (job.hardware_setup.num_threads if job else None)
+    tile_size = job.job_execution.tile_size if job else _TILE_POINTS
+    threads = threads or (job.hardware.threads if job else None)
     if threads is None:
         threads = int(os.environ.get("OMP_NUM_THREADS", "1").split(",")[0])
         if not 1 <= threads <= 2147483647:
             raise ValueError("OMP_NUM_THREADS must specify a positive thread count")
-    workers = workers or (job.kernel_settings.workers if job else None) or threads
+    workers = workers or (job.job_execution.workers if job else None) or threads
     if workers > threads:
         raise ValueError("KLD workers cannot exceed the thread budget")
     tracker = Tracker()
@@ -258,10 +260,10 @@ def _integrate(part, dens, job, threads, workers):
 
     evaluator = None
     molecule = None
-    replay = job is not None and job.density_file is not None and not is_placeholder(job.density_file)
+    replay = job is not None and job.density_evaluation.density_file is not None and not is_placeholder(job.density_evaluation.density_file)
     if replay:
         with tracker.timer("load_density_checkpoint"):
-            dens = read_samples(job.density_file, job.source_file, job.grid)
+            dens = read_samples(job.density_evaluation.density_file, job.source_file, job.job_targets.grid)
         centers = np.array([atom.center for atom in dens[0].atgrids])
         if any(np.min(np.linalg.norm(centers - center, axis=1)) > 1e-8 for center in part.centers):
             raise ValueError("Checkpoint lacks atom-centered samples for a partition site")
@@ -269,8 +271,9 @@ def _integrate(part, dens, job, threads, workers):
         with tracker.timer("load_molecule"):
             molecule = load_molecule(dens)
         with tracker.timer("build_grid"):
-            settings = job.grid if job is not None else None
-            grid = (settings or MolecularGridSettings.density_defaults()).build(molecule)
+            settings = job.job_targets.grid if job is not None else None
+            settings = settings or MolecularGridSettings.density_defaults()
+            grid = settings.build(molecule)
 
     with tracker.timer("prepare_samples" if molecule is None else "evaluate_density"):
         if isinstance(dens, DensityOnGrid):
@@ -281,9 +284,17 @@ def _integrate(part, dens, job, threads, workers):
         elif isinstance(dens, tuple):
             grid, values = dens
         else:
-            evaluator = DensityEvaluator(molecule, max_threads=threads,
-                                         batch_size=job.kernel_settings.density_block_size if job else None)
+            options = job.density_evaluation.evaluator_options(threads) if job else {"max_threads": threads}
+            evaluator = DensityEvaluator(molecule, **options)
             values = evaluator.evaluate(grid.points)
+            if job and job.density_evaluation.save_density:
+                output = Path(job.density_evaluation.save_density).resolve()
+                protected = [dens, job.job_targets.stockholder_weights, job.output_file, job.file_path]
+                if output in {Path(path).resolve() for path in protected}:
+                    raise ValueError("Choose a density output distinct from the job inputs and result")
+                output.parent.mkdir(parents=True, exist_ok=True)
+                write_density_checkpoint(molecule, grid, values, settings.model_dump(),
+                                         wavefunction_digest(dens), {"backend": evaluator.backend}, output=output)
 
         points = grid.points
         reference = np.asarray(values, dtype=float)

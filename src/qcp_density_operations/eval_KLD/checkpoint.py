@@ -10,6 +10,16 @@ import yaml
 from qcp_density_operations.grid_settings import MolecularGridSettings, grid_array_hash, grid_config_hash
 
 
+def wavefunction_digest(wave_function):
+    path = Path(wave_function)
+    opener = {".gz": gzip.open, ".xz": lzma.open}.get(path.suffix.lower(), open)
+    digest = hashlib.sha256()
+    with opener(path, "rb") as source:
+        while chunk := source.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def read_samples(filename, wave_function, requested_grid):
     with np.load(filename, allow_pickle=False) as archive:
         metadata = yaml.safe_load(str(archive["provenance_yaml"].item()))
@@ -28,13 +38,7 @@ def read_samples(filename, wave_function, requested_grid):
             if "fchk_sha256" in metadata or "fchk_sha256" in archive:
                 verify("fchk_sha256", metadata.get("fchk_sha256"))
         else:
-            path = Path(wave_function)
-            opener = {".gz": gzip.open, ".xz": lzma.open}.get(path.suffix.lower(), open)
-            digest = hashlib.sha256()
-            with opener(path, "rb") as source:
-                while chunk := source.read(1024 * 1024):
-                    digest.update(chunk)
-            verify("fchk_sha256", digest.hexdigest())
+            verify("fchk_sha256", wavefunction_digest(wave_function))
 
         # Reconstruct qc-grid shell integration helpers and verify exact point ordering.
         grid = settings.build(archive["atnums"], archive["atcoords"], store=True)

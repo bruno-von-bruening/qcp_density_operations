@@ -5,17 +5,22 @@ import os
 import shlex
 import sys
 from pathlib import Path
+from subprocess import CalledProcessError
+from tempfile import TemporaryDirectory
 
 import yaml
 from qcp_global_utils.convenience.chdir import chdir
 from qcp_global_utils.parser.parser import is_placeholder
 
-from qcp_density_operations.cli_commands import COMMANDS, add_version_option
-from qcp_density_operations.controller.base_controller import density_eval_controller
+from qcp_density_operations.cli_commands import add_version_option, export_environment
+from qcp_density_operations.calc_IsoDensSurf import surface_job
+from qcp_density_operations.calc_esp import esp_job, multipole_job
+from qcp_density_operations.controller.base_controller import JobController, add_common_arguments
+from qcp_density_operations.controller.resource_reports import monitor_job
 from qcp_density_operations.eval_KLD import cli as kld
 
 
-JOBS = {"KLD": kld}
+JOBS = {"KLD": kld, "ISODENS_SURF": surface_job, "ESP": esp_job, "MUL_ESP": multipole_job}
 
 
 def common_options():
@@ -26,7 +31,7 @@ def common_options():
     return parser
 
 
-def par(argv=None) -> density_eval_controller | Path:
+def par(argv=None) -> JobController | Path:
     """Select the keyword and pass its remaining arguments to the job parser."""
     argv = sys.argv[1:] if argv is None else argv
     common = common_options()
@@ -37,7 +42,7 @@ def par(argv=None) -> density_eval_controller | Path:
 
     if keyword is None and path is None:
         descriptions = "\n".join([
-            *(f"  {name:<12} {command.__doc__}" for name, command in COMMANDS.items()),
+            f"  {'EXPORT':<12} {export_environment.__doc__}",
             *(f"  {name:<12} {job.DESCRIPTION}" for name, job in JOBS.items()),
         ])
         parser = argparse.ArgumentParser(
@@ -77,8 +82,28 @@ def parse_job_options(keyword, job, arguments, directory):
         prog=f"qcp_dens {keyword}", description=job.DESCRIPTION, parents=[common_options()],
         allow_abbrev=False, argument_default=argparse.SUPPRESS,
     )
+    add_common_arguments(parser, input_path, job.CONTROLLER)
     job.add_arguments(parser, input_path)
     return vars(parser.parse_args(arguments))
+
+
+def merge_settings(base, overrides):
+    merged = dict(base)
+    for key, value in overrides.items():
+        existing = merged.get(key)
+        merged[key] = merge_settings(existing, value) if isinstance(existing, dict) and isinstance(value, dict) else value
+    return merged
+
+
+def nest_options(options):
+    settings = {}
+    for key, value in options.items():
+        *parents, field = key.split(".")
+        section = settings
+        for parent in parents:
+            section = section.setdefault(parent, {})
+        section[field] = value
+    return settings
 
 
 def load_controller(path, *, keyword=None, arguments=(), execute=False):
@@ -97,24 +122,27 @@ def load_controller(path, *, keyword=None, arguments=(), execute=False):
         saved = read_config(path) if path.exists() else {}
     if str(saved.get("job", keyword)).upper() != keyword:
         raise ValueError(f"Requested job {keyword} conflicts with job {saved['job']!r} in {path}.")
+    saved = job.CONTROLLER.normalize_settings(saved)
     defaults = job.CONTROLLER.default_kwargs()
-    for key in tuple(overrides):
-        if "." in key:
-            section, field = key.split(".", 1)
-            overrides.setdefault(section, dict(saved.get(section) or {}))[field] = overrides.pop(key)
+    sections = {key: value for key, value in defaults.items() if isinstance(value, dict)}
+    settings = merge_settings(merge_settings(defaults, saved), nest_options(overrides))
     with chdir(path.parent):
         conf = job.CONTROLLER.model_validate({
-            **defaults, **saved, **overrides, "job": keyword, "directory": str(path.parent), "filename": path.name,
+            **settings, "job": keyword, "directory": str(path.parent), "filename": path.name,
         })
     conf._execute_once = execute
     conf._write_config = bool(overrides) or not path.exists() or any(
-        name not in saved and isinstance(value, str) and is_placeholder(value)
-        for name, value in defaults.items()
+        isinstance(value, str) and is_placeholder(value) and key not in saved
+        for key, value in defaults.items()
+    ) or any(
+        isinstance(value, str) and is_placeholder(value) and key not in saved.get(section, {})
+        for section, values in sections.items() if isinstance(saved.get(section, {}), dict)
+        for key, value in values.items()
     )
     return conf
 
 
-def run_job(config: density_eval_controller | str | Path):
+def run_job(config: JobController | str | Path):
     """Load a saved job or write a controller, then execute it when requested."""
     if isinstance(config, (str, Path)):
         config = load_controller(config)
@@ -125,15 +153,48 @@ def run_job(config: density_eval_controller | str | Path):
             config.write(str(path))
             print(f"Wrote configuration to {display_path}")
         if config.execute or config._execute_once:
-            job_definition(config.job).execute(config)
+            with monitor_job(path):
+                execute_job(config)
         else:
             print(f"To execute this job, run qcp_dens -c {shlex.quote(display_path)} --execute")
 
 
+def execute_job(config):
+    limit, threads = config.hardware.memory_limit, config.hardware.threads
+    if limit is None and threads is None:
+        job_definition(config.job).execute(config)
+        return
+
+    from qcp_global_utils.shell_processes.memory_scope import run_in_memory_scope
+
+    settings = config.model_dump(mode="json")
+    settings["hardware"]["memory_limit"] = None
+    with TemporaryDirectory() as directory:
+        payload = Path(directory) / "job.yaml"
+        payload.write_text(yaml.safe_dump(settings, sort_keys=False))
+        # The scope inherits the original job directory for relative inputs and outputs.
+        command = [
+            sys.executable, "-c",
+            "import sys; from qcp_density_operations.cli import execute_scoped_job; execute_scoped_job(sys.argv[1])",
+            str(payload),
+        ]
+        if threads is not None:
+            command = ["env", *(f"{name}={threads}" for name in (
+                "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+            )), *command]
+        run_in_memory_scope(command, limit)
+
+
+def execute_scoped_job(path):
+    settings = read_config(Path(path))
+    job = job_definition(settings["job"])
+    job.execute(job.CONTROLLER.model_validate(settings))
+
+
 def run(argv):
     """Dispatch a leading command keyword, or load a configured job."""
-    if argv and argv[0].upper() in COMMANDS:
-        COMMANDS[argv[0].upper()](argv[1:])
+    if argv and argv[0].upper() == "EXPORT":
+        export_environment(argv[1:])
     else:
         run_job(par(argv))
 
@@ -142,7 +203,7 @@ def main(argv=None):
     """Run the installed command and return its exit status."""
     try:
         run(sys.argv[1:] if argv is None else argv)
-    except (OSError, ValueError, yaml.YAMLError) as error:
+    except (CalledProcessError, OSError, ValueError, yaml.YAMLError) as error:
         print(f"qcp_dens: error: {error}", file=sys.stderr)
         return 2
     return 0

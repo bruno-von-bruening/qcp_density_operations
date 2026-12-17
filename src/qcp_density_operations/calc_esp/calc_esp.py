@@ -27,7 +27,7 @@ def calc_esp(
     fchk_file: pdtc_file, input: pdtc_file | list[pdtc_file],
     charge_thres=1.e-4,
     do_plot=False, drop=True, output_name=None, *, settings: ESPKernelSettings = ESPKernelSettings(),
-    read_grid: Path | None = None, write_grid: Path | None = None,
+    read_grid: Path | None = None, write_grid: Path | None = None, density_options: dict | None = None,
 ):
     """Evaluate ESP on each surface using the supplied kernel settings."""
     if not isinstance(input, list):
@@ -36,7 +36,8 @@ def calc_esp(
         raise ValueError('Choose either read_grid or write_grid')
     if write_grid is not None and any(write_grid.resolve() == Path(surface).resolve() for surface in input):
         raise ValueError('Grid output would overwrite an input surface')
-    driver = ESP_driver(fchk_file, eval_kernel=settings, read_grid=read_grid, charge_thres=charge_thres)
+    driver = ESP_driver(fchk_file, eval_kernel=settings, read_grid=read_grid, charge_thres=charge_thres,
+                        density_options=density_options)
     tracker = driver.tracker
     charge_violation = driver.charge_violation
     results = {

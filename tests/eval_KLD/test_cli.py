@@ -27,8 +27,8 @@ def test_execute_configures_and_executes_water_job(tmp_path):
 
     settings = yaml.safe_load((tmp_path / "KLD.yaml").read_text())
     assert settings["job"] == "KLD"
-    assert (tmp_path / settings["wave_function"]).resolve() == WFN
-    assert (tmp_path / settings["stockholder_weights"]).resolve() == PART
+    assert (tmp_path / settings["density_evaluation"]["wave_function"]).resolve() == WFN
+    assert (tmp_path / settings["job_targets"]["stockholder_weights"]).resolve() == PART
     assert settings["execute"] is False
     data = yaml.safe_load((tmp_path / settings["output_file"]).read_text())
     result = KLDResult.model_validate(data)
@@ -48,15 +48,30 @@ def test_configure_then_execute_from_yaml(tmp_path):
 
     settings = yaml.safe_load(config.read_text())
     settings.update(
-        job="kLd", execute=True, grid={"radial": {"scheme": "becke", "points": 35, "scale": 1.5, "rmin": 0,
-                         "quadrature": "gauss-legendre"},
-              "angular": {"scheme": "pruned", "preset": "coarse"}, "rotate": 37}, output_file="water-result.yaml",
+        job="kLd", execute=True, output_file="water-result.yaml",
     )
+    settings["job_targets"]["grid"] = {"radial": {"scheme": "becke", "points": 35, "scale": 1.5, "rmin": 0,
+                         "quadrature": "gauss-legendre"},
+              "angular": {"scheme": "pruned", "preset": "coarse"}, "rotate": 37}
     config.write_text(yaml.safe_dump(settings))
     run_cli(tmp_path, "-c", config)
 
     result = KLDResult.model_validate(yaml.safe_load((config_dir / "water-result.yaml").read_text()))
     assert result.kld_global == pytest.approx(0.03751282149181957, rel=1e-7)
+
+
+def test_save_and_replay_density(tmp_path):
+    run_cli(tmp_path, "KLD", "--wfn", WFN, "--part", PART, "--save-density", "water-density.npz", "--execute")
+    config = tmp_path / "KLD.yaml"
+    settings = yaml.safe_load(config.read_text())
+    result_file = tmp_path / settings["output_file"]
+    result = KLDResult.model_validate(yaml.safe_load(result_file.read_text()))
+    settings["execute"] = True
+    settings["density_evaluation"] = {"density_file": "water-density.npz"}
+    config.write_text(yaml.safe_dump(settings))
+    run_cli(tmp_path, "-c", config)
+    replay = KLDResult.model_validate(yaml.safe_load(result_file.read_text()))
+    assert replay.kld_global == pytest.approx(result.kld_global)
 
 
 def test_no_arguments_lists_job_keywords(tmp_path):
@@ -98,9 +113,11 @@ def test_main_loads_partial_yaml_using_controller_defaults(tmp_path, monkeypatch
     assert config == path
     cli.run_job(config)
     settings = yaml.safe_load(path.read_text())
-    assert settings == KLD_controller.default_kwargs(wave_function=str(WFN))
+    expected = KLD_controller.default_kwargs()
+    expected["density_evaluation"]["wave_function"] = str(WFN)
+    assert settings == expected
     assert settings["output_file"] == "custom.yaml"
-    assert settings["stockholder_weights"] == "<stockholder_weight_file>"
+    assert settings["job_targets"]["stockholder_weights"] == "<stockholder_weight_file>"
 
 
 def test_saved_config_requires_a_job(tmp_path):
@@ -123,8 +140,8 @@ def test_template_can_be_read_and_filled_incrementally(tmp_path):
     run_cli(tmp_path, "KLD")
     settings = yaml.safe_load(config.read_text())
     assert settings == KLD_controller.example()
-    assert settings["wave_function"] == "<fchk_file>"
-    assert settings["stockholder_weights"] == "<stockholder_weight_file>"
+    assert settings["density_evaluation"]["wave_function"] == "<fchk_file>"
+    assert settings["job_targets"]["stockholder_weights"] == "<stockholder_weight_file>"
 
     failed = run_cli(tmp_path, "--config", config, "--execute", check=False)
     assert failed.returncode == 2
@@ -133,11 +150,11 @@ def test_template_can_be_read_and_filled_incrementally(tmp_path):
 
     run_cli(tmp_path, "kld", "--wfn", WFN)
     settings = yaml.safe_load(config.read_text())
-    assert (tmp_path / settings["wave_function"]).resolve() == WFN
-    assert settings["stockholder_weights"] == "<stockholder_weight_file>"
+    assert (tmp_path / settings["density_evaluation"]["wave_function"]).resolve() == WFN
+    assert settings["job_targets"]["stockholder_weights"] == "<stockholder_weight_file>"
     run_cli(tmp_path, "KLD", "--part", PART)
     saved = config.read_text()
-    assert (tmp_path / yaml.safe_load(saved)["stockholder_weights"]).resolve() == PART
+    assert (tmp_path / yaml.safe_load(saved)["job_targets"]["stockholder_weights"]).resolve() == PART
     run_cli(tmp_path, "--config", config)
     assert config.read_text() == saved
     assert not (tmp_path / settings["output_file"]).exists()
@@ -149,7 +166,9 @@ def test_explicit_placeholder_is_preserved_in_another_directory(tmp_path):
     config = job_dir / "draft.yaml"
     run_cli(tmp_path, "KLD", "-c", config, "--part", "<placeholder>")
     settings = yaml.safe_load(config.read_text())
-    assert settings == KLD_controller.example(stockholder_weights="<placeholder>")
+    expected = KLD_controller.example()
+    expected["job_targets"]["stockholder_weights"] = "<placeholder>"
+    assert settings == expected
     run_cli(tmp_path, "-c", config)
     assert list(job_dir.iterdir()) == [config]
 
@@ -168,7 +187,7 @@ def test_rejects_unknown_job_or_missing_files(tmp_path, args):
     assert not list(tmp_path.iterdir())
 
 
-@pytest.mark.parametrize("keyword", [[], ["KLD"], ["isodens"], ["ESP"], ["mul_esp"], ["export"]])
+@pytest.mark.parametrize("keyword", [[], ["KLD"], ["isodens_surf"], ["ESP"], ["mul_esp"], ["export"]])
 def test_version_reports_package_and_version(tmp_path, keyword):
     result = run_cli(tmp_path, *keyword, "--version")
     assert result.stdout.strip() == f"qcp_density_operations {__version__}"
@@ -176,10 +195,10 @@ def test_version_reports_package_and_version(tmp_path, keyword):
 
 
 @pytest.mark.parametrize("keyword, option", [
-    ("ISODENS", "--iso_dens"), ("ESP", "--surf"),
+    ("ISODENS_SURF", "--iso-density"), ("ESP", "--surf"),
     ("MUL_ESP", "--mom"), ("EXPORT", "--env-file"),
 ])
-def test_central_commands_are_listed_and_have_help(tmp_path, keyword, option):
+def test_workflows_are_listed_and_have_help(tmp_path, keyword, option):
     assert keyword in run_cli(tmp_path, "--help").stdout
     assert option in run_cli(tmp_path, keyword.lower(), "--help").stdout
     assert not list(tmp_path.iterdir())
@@ -190,6 +209,6 @@ def test_hardware_and_kernel_overrides_roundtrip(tmp_path):
             "--memory-limit", "8g")
     run_cli(tmp_path, "kld", "--threads", "6")
     settings = yaml.safe_load((tmp_path / "KLD.yaml").read_text())
-    assert settings["hardware_setup"] == {"num_threads": 6, "memory_limit": "8G"}
-    assert settings["kernel_settings"]["workers"] == 2
-    assert settings["kernel_settings"]["tile_size"] == 512
+    assert settings["hardware"] == {"threads": 6, "memory_limit": "8G"}
+    assert settings["job_execution"]["workers"] == 2
+    assert settings["job_execution"]["tile_size"] == 512

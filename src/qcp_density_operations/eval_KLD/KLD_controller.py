@@ -1,70 +1,72 @@
-from typing import Annotated, Literal
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 from qcp_global_utils.parser.parser import is_placeholder
 
-from qcp_density_operations.controller.base_controller import InputFile, density_eval_controller
+from qcp_density_operations.controller.base_controller import InputFile, MolecularDensitySettings, PositiveCount, density_eval_controller
+from qcp_density_operations.grid_settings import MolecularGridSettings
 
 
-ThreadCount = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
-
-
-class HardwareSettings(BaseModel):
+class KLDTargets(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    num_threads: ThreadCount | None = None
-    memory_limit: str | None = None
-
-    @field_validator("memory_limit", mode="before")
-    @classmethod
-    def normalize_limit(cls, value):
-        if value is None:
-            return None
-        from qcp_global_utils.shell_processes.memory_scope import validate_memory_limit
-        return validate_memory_limit(value)
+    stockholder_weights: InputFile = density_eval_controller.make_placeholder("stockholder_weight_file")
+    grid: MolecularGridSettings | None = None
 
 
-class KernelSettings(BaseModel):
+class KLDExecution(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    workers: ThreadCount | None = None
-    tile_size: ThreadCount = 8192
-    density_block_size: ThreadCount | None = None
+    workers: PositiveCount | None = None
+    tile_size: PositiveCount = 8192
 
 
 class KLD_controller(density_eval_controller):
     """Density evaluation with a stockholder partition and a KLD result file."""
 
+    density_evaluation: MolecularDensitySettings = MolecularDensitySettings()
     job: Literal["KLD"] = "KLD"
-    stockholder_weights: InputFile = Field(
-        density_eval_controller.make_placeholder("stockholder_weight_file"),
-        description="Stockholder partition solution file in JSON format",
-    )
-    wave_function: InputFile | None = Field(
-        density_eval_controller.make_placeholder("fchk_file"),
-        description="FCHK for density evaluation or optional source verification during checkpoint replay",
-    )
-    density_file: InputFile | None = Field(None, description="HORTON density checkpoint (.npz)")
-
-    hardware_setup: HardwareSettings = HardwareSettings()
-    kernel_settings: KernelSettings = KernelSettings()
-
+    job_targets: KLDTargets = KLDTargets()
+    job_execution: KLDExecution = KLDExecution()
     output_file: str = "RESULTS_KLD.yaml"
+
+    legacy_fields = {
+        **density_eval_controller.legacy_fields,
+        "stockholder_weights": "job_targets.stockholder_weights",
+        "density_file": "density_evaluation.density_file",
+        "job_targets.density_file": "density_evaluation.density_file",
+        "grid": "job_targets.grid",
+    }
+
+    @classmethod
+    def normalize_settings(cls, settings):
+        if not isinstance(settings, dict):
+            return settings
+        settings = dict(settings)
+        hardware = settings.pop("hardware_setup", {})
+        kernel = settings.pop("kernel_settings", {})
+        for section, values in (
+            ("hardware", {"threads": hardware.get("num_threads"), "memory_limit": hardware.get("memory_limit")}),
+            ("density_evaluation", {"batch_size": kernel.get("density_block_size")}),
+            ("job_execution", {key: kernel.get(key) for key in ("workers", "tile_size")}),
+        ):
+            if any(value is not None for value in values.values()):
+                settings[section] = {
+                    **{key: value for key, value in values.items() if value is not None},
+                    **settings.get(section, {}),
+                }
+        return super().normalize_settings(settings)
 
     @field_validator("job", mode="before")
     @classmethod
     def normalize_job(cls, value):
         return value.upper() if isinstance(value, str) else value
 
-    @property
-    def source_file(self):
-        if self.wave_function is None or is_placeholder(self.wave_function):
-            return None
-        return self.wave_function
-
     def require_inputs(self):
         missing = []
-        if self.source_file is None and (self.density_file is None or is_placeholder(self.density_file)):
+        if self.source_file is None and (
+            self.density_evaluation.density_file is None or is_placeholder(self.density_evaluation.density_file)
+        ):
             missing.append("wave_function or density_file")
-        if is_placeholder(self.stockholder_weights):
+        if is_placeholder(self.job_targets.stockholder_weights):
             missing.append("stockholder_weights")
         if missing:
             raise ValueError(f"Provide {', '.join(missing)} before executing KLD.")

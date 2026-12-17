@@ -8,17 +8,12 @@ CONTROLLER = KLD_controller
 
 
 def add_arguments(parser, input_path):
-    for flag, key, value_type in (
-        ("--threads", "hardware_setup.num_threads", int),
-        ("--memory-limit", "hardware_setup.memory_limit", str),
-        ("--workers", "kernel_settings.workers", int),
-        ("--tile-size", "kernel_settings.tile_size", int),
-        ("--density-block-size", "kernel_settings.density_block_size", int),
-    ):
-        parser.add_argument(flag, dest=key, type=value_type, help=f"Override {key}")
-    for flag, name in (("--wfn", "wave_function"), ("--part", "stockholder_weights"), ("--density-file", "density_file")):
-        field = CONTROLLER.model_fields[name]
-        parser.add_argument(flag, dest=name, type=input_path, metavar=field.default, help=field.description)
+    parser.add_argument("--density-block-size", dest="density_evaluation.batch_size", type=int)
+    parser.add_argument("--workers", dest="job_execution.workers", type=int)
+    parser.add_argument("--tile-size", dest="job_execution.tile_size", type=int)
+    parser.add_argument("--save-density", dest="density_evaluation.save_density", type=input_path)
+    parser.add_argument("--part", dest="job_targets.stockholder_weights", type=input_path, metavar="<stockholder_weight_file>")
+    parser.add_argument("--density-file", dest="density_evaluation.density_file", type=input_path)
 
 
 def execute(config):

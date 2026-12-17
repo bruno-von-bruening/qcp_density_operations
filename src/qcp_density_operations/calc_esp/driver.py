@@ -32,8 +32,9 @@ class ESP_driver:
     """Own a wavefunction, its quadrature, and the settings for evaluating total ESP."""
 
     def __init__(self, fchk_file, *, eval_kernel: ESPKernelSettings = ESPKernelSettings(),
-                 read_grid=None, charge_thres=1e-4):
+                 read_grid=None, charge_thres=1e-4, density_options=None):
         self.eval_kernel = eval_kernel
+        self.density_options = dict(density_options or {})
         self.source = Path(fchk_file).resolve()
         self.source_digest = file_digest(self.source)
         self.tracker = Tracker()
@@ -61,7 +62,7 @@ class ESP_driver:
 
     @cached_property
     def density_evaluator(self):
-        return DensityEvaluator(self.molecule)
+        return DensityEvaluator(self.molecule, **self.density_options)
 
     def density_at(self, points):
         """Evaluate electron density in electrons/bohr³ on coordinates in bohr."""
