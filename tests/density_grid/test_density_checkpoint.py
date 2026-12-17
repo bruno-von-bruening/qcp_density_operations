@@ -70,7 +70,8 @@ def test_checkpoint_reports_actual_batches(tmp_path, monkeypatch, block_size):
     settings = MolecularGridSettings(radial=dict(scheme="exponential", points=12),
                                      angular=dict(scheme="fixed", points=110))
     path = prepare_density_checkpoint(SOURCE, settings, tmp_path / "actual.npz", block_size=block_size,
-                                      max_threads=1, on_first_batch=lambda n: notifications.append((n, len(blocks))))
+                                      max_threads=1, backend="gbasis",
+                                      on_first_batch=lambda n: notifications.append((n, len(blocks))))
     with np.load(path, allow_pickle=False) as archive:
         size = len(archive["points"])
         provenance = yaml.safe_load(archive["provenance_yaml"].item())["evaluator"]

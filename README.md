@@ -86,10 +86,23 @@ potential_au = driver.evaluate(points_bohr)
 
 ### Automatic density evaluation settings
 
-`DensityEvaluator(molecule).evaluate(points)` selects a batch size and BLAS
-thread count from the number of points, AO basis size, and available threads.
-Pass `max_threads` or `batch_size` when constructing the evaluator to limit
-threads or set an explicit batch size. The ESP driver reuses a prepared
+`DensityEvaluator(molecule).evaluate(points)` uses the native Fortran kernel
+when available. It contracts the supplied AO density matrix on 256-point tiles,
+using up to four OpenMP workers and 8,192 points per batch by default. Set
+`max_threads` and `batch_size` to override these defaults. The native build
+requires gfortran with OpenMP and an LP64 BLAS library linkable with `-lblas`.
+
+Select `backend="gbasis"` for reference calculations or `backend="native"` to
+require the compiled kernel. The default `"auto"` falls back to GBasis when
+the library cannot be loaded. The native kernel evaluates every shell on each tile.
+GBasis uses its standard basis-screening tolerance. Density Laplacians use GBasis. Pass
+`use_occupied_orbitals=True` to reconstruct a restricted orbital density
+explicitly. The checkpoint CLI accepts `--backend` and
+`--use-occupied-orbitals`; its default density source is the stored post-SCF
+matrix when available, followed by the stored SCF matrix.
+
+The GBasis backend selects a batch size and BLAS thread count from the
+number of points, AO basis size, and available threads. The ESP driver reuses a prepared
 evaluator across density calls. The calibration data, timing matrix, and
 reproduction commands are on the local `benchmarks` branch in `investigations/density_evaluation/README.md`.
 
@@ -112,7 +125,7 @@ For a single process, `choose_large_grid_settings(n_basis, max_threads)` in
 `qcp_density_operations.density_eval` returns the recommended batch size and
 BLAS thread count. It uses the nearest measured basis size on a logarithmic
 scale and prefers fewer threads within 5% of the best estimated time per
-point. The evaluator uses this steady-state rule when the grid contains at
+point. The GBasis backend uses this steady-state rule when the grid contains at
 least 20 of the largest candidate batches. The timing profile can be rebuilt
 from new benchmark data without changing the selection rule.
 

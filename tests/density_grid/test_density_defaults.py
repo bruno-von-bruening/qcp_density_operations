@@ -44,7 +44,7 @@ def test_thread_setting_restored_on_failure(monkeypatch):
         pytest.skip("Requires the MKL thread-local setting")
     before = module.mkl.get_max_threads()
     molecule = load_one(str(Path(__file__).resolve().parents[1] / "test_data/H2_HF_STO-3G.fchk"))
-    evaluator = DensityEvaluator(molecule, max_threads=1)
+    evaluator = DensityEvaluator(molecule, max_threads=1, backend="gbasis")
 
     def fail(*args):
         assert module.mkl.get_max_threads() == 1

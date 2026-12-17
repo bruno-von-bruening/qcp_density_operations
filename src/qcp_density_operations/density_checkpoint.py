@@ -71,7 +71,8 @@ def write_density_checkpoint(mol, grid, rho, settings, source_hash, evaluator, *
             staging.unlink(missing_ok=True)
 
 
-def prepare_density_checkpoint(fchk, grid, output, *, block_size=None, max_threads=None, on_first_batch=None):
+def prepare_density_checkpoint(fchk, grid, output, *, block_size=None, max_threads=None, on_first_batch=None,
+                               backend="auto", use_occupied_orbitals=False):
     """Write a portable NPZ, calling on_first_batch(completed_points) after the first batch."""
     path = pathlib.Path(fchk)
     output = pathlib.Path(output)
@@ -91,14 +92,18 @@ def prepare_density_checkpoint(fchk, grid, output, *, block_size=None, max_threa
                 digest.update(chunk)
                 staged.write(chunk)
         mol = iodata.load_one(str(plain))
-    for key in ("post_scf_ao", "post_scf", "scf"):
-        if key in mol.one_rdms:
-            matrix = mol.one_rdms[key]
-            break
-    else:
-        raise ValueError("The wavefunction contains no spin-summed density matrix")
+    matrix = None
+    key = "occupied_orbitals"
+    if not use_occupied_orbitals:
+        for key in ("post_scf_ao", "post_scf", "scf"):
+            if key in mol.one_rdms:
+                matrix = mol.one_rdms[key]
+                break
+        else:
+            raise ValueError("The wavefunction contains no spin-summed density matrix")
     quadrature = settings.build(mol, store=True)
-    evaluator = DensityEvaluator(mol, density_matrix=matrix, batch_size=block_size, max_threads=max_threads)
+    evaluator = DensityEvaluator(mol, density_matrix=matrix, batch_size=block_size, max_threads=max_threads,
+                                 backend=backend, use_occupied_orbitals=use_occupied_orbitals)
     actual_block_size = block_count = 0
 
     def first_batch(completed):
@@ -119,7 +124,7 @@ def prepare_density_checkpoint(fchk, grid, output, *, block_size=None, max_threa
     if not np.isfinite(density).all():
         raise ValueError("Density checkpoint contains nonfinite values")
     provenance = density_package_metadata("qcp_density_operations")
-    provenance.update(density_matrix=key, block_size=actual_block_size, block_count=block_count)
+    provenance.update(backend=evaluator.backend, density_matrix=key, block_size=actual_block_size, block_count=block_count)
     if max_threads is not None:
         provenance["max_threads"] = int(max_threads)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -134,6 +139,9 @@ def main():
     parser.add_argument("--output", required=True, type=pathlib.Path)
     parser.add_argument("--block-size", type=int, help="Points per density batch (default: provider selects)")
     parser.add_argument("--max-threads", type=int, help="Upper bound on native density evaluation threads")
+    parser.add_argument("--backend", choices=("auto", "native", "gbasis"), default="auto")
+    parser.add_argument("--use-occupied-orbitals", action="store_true",
+                        help="Construct density from restricted orbital occupations and coefficients")
     args = parser.parse_args()
     grid = yaml.safe_load(args.grid.read_text())
     if isinstance(grid, dict) and set(grid) == {"grid"}:
@@ -141,7 +149,8 @@ def main():
     logging.basicConfig(format="%(message)s")
     logging.getLogger(__name__).setLevel(logging.INFO)
     print(prepare_density_checkpoint(args.fchk, grid, args.output, block_size=args.block_size,
-                                     max_threads=args.max_threads))
+                                     max_threads=args.max_threads, backend=args.backend,
+                                     use_occupied_orbitals=args.use_occupied_orbitals))
 
 
 if __name__ == "__main__":
