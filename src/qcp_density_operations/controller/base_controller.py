@@ -1,6 +1,6 @@
 from operator import attrgetter
 from pathlib import Path
-from typing import Annotated, ClassVar
+from typing import Annotated, ClassVar, Generic, TypeVar, get_args
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, WrapValidator, field_validator, model_validator
@@ -18,6 +18,21 @@ def _allow_placeholder(value, validate_file):
 
 InputFile = Annotated[pdtc_file, WrapValidator(_allow_placeholder)]
 PositiveCount = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
+
+
+Engine = TypeVar("Engine", bound=str)
+
+
+class EngineConfig(BaseModel, Generic[Engine]):
+    """Engine selection and tile size shared by KLD and ESP."""
+
+    model_config = ConfigDict(extra="forbid")
+    engine: Engine = "fortran"
+    tile_size: PositiveCount = 8192
+
+
+# Preserve the original Python import name.
+EngineExecution = EngineConfig
 
 
 class HardwareSettings(BaseModel):
@@ -45,6 +60,8 @@ class DensityEvaluationSettings(BaseModel):
 
 
 class MolecularDensitySettings(DensityEvaluationSettings):
+    backend: DensityBackend = "native"
+    batch_size: PositiveCount | None = 8192
     density_file: InputFile | None = None
     save_density: str | None = None
 
@@ -158,6 +175,11 @@ class MolecularDensityController(density_eval_controller):
 
 
 def add_common_arguments(parser, input_path, controller):
+    execution = controller.model_fields.get("job_execution")
+    if execution is not None and issubclass(execution.annotation, EngineConfig):
+        engines = get_args(execution.annotation.model_fields["engine"].annotation)
+        parser.add_argument("--engine", dest="job_execution.engine", choices=engines)
+        parser.add_argument("--tile-size", dest="job_execution.tile_size", type=int)
     if issubclass(controller, density_eval_controller):
         parser.add_argument("--wfn", dest="density_evaluation.wave_function", type=input_path, metavar="<fchk_file>")
         parser.add_argument("--backend", dest="density_evaluation.backend", choices=DENSITY_BACKENDS)

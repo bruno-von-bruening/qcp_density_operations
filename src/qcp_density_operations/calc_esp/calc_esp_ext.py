@@ -7,7 +7,7 @@ from pydantic import validate_call
 from qcp_global_utils.environment.file_handling import load_json_or_yaml
 from qcp_global_utils.pydantic.pydantic import pdtc_file
 
-from .settings import ESPKernelSettings
+from .settings import DEFAULT_FORTRAN_TILE_SIZE, ESPKernelSettings
 
 
 # Integral of u * (1 - s_k(u)) on [0, 1], from integrating the
@@ -70,7 +70,8 @@ def esp_rho_calc(points, integration_points, integration_weights, density, *,
                  settings: ESPKernelSettings = ESPKernelSettings(), calc_lib: pdtc_file | None = None,
                  target_density=None, target_laplacian=None):
     """Evaluate the electronic Coulomb integral at each target point."""
-    engine, tile_size = settings.engine, settings.tile_size
+    engine = "numpy" if settings.engine == "python" else settings.engine
+    tile_size = settings.tile_size
     profile = settings.range_separation
     switch_radius = profile.radius_bohr if profile else None
     switch_iterations = profile.iterations if profile else 1
@@ -101,7 +102,7 @@ def esp_rho_calc(points, integration_points, integration_weights, density, *,
             name = "calculate_esp"
         else:
             name = "calculate_esp_switched_interval"
-            args.extend([tile_size or 32, switch_radius or 0.0, switch_iterations, switch_onset])
+            args.extend([tile_size or DEFAULT_FORTRAN_TILE_SIZE, switch_radius or 0.0, switch_iterations, switch_onset])
         kernel = _bound_kernel(os.path.realpath(calc_lib), name)
         kernel(*args)
     elif engine == "numpy" and switch_radius is not None:

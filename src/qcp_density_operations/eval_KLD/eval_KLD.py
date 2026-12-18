@@ -23,8 +23,8 @@ from qcp_objects.objects.isa import Stockholder_Partitioning
 from qcp_global_utils.pydantic.pydantic import pdtc_file
 from qcp_density_operations.density_eval import DensityEvaluator
 from qcp_density_operations.grid_settings import MolecularGridSettings
-from qcp_density_operations.controller.base_controller import PositiveCount
-from qcp_density_operations.eval_KLD.KLD_controller import KLD_controller
+from qcp_density_operations.controller.base_controller import MolecularDensitySettings, PositiveCount
+from qcp_density_operations.eval_KLD.KLD_controller import KLDEngine, KLD_controller
 from qcp_density_operations.objects.density_grid import DensityOnGrid, load_molecule
 from qcp_density_operations.util.import_helper import myBM
 
@@ -33,7 +33,9 @@ from qcp_density_operations.density_checkpoint import write_density_checkpoint
 from qcp_density_operations.controller.resource_reports import wall_seconds
 from .checkpoint import read_samples, wavefunction_digest
 from .gaussian_fit import GaussianFit
-from .kernel import gaussian_tile, site_integrals, weighted_terms
+from . import kernel, python_kernel
+from .kernel import gaussian_tile
+from .python_kernel import get_KLD
 
 
 _TILE_POINTS = 8192
@@ -70,25 +72,6 @@ class KLDResult(myBM):
             yaml.safe_dump(self.model_dump(mode="json"), output, sort_keys=False)
 
 
-def get_KLD(ref, trial):
-    """Evaluate the pointwise KLD, with zero contribution at zero reference density.
-    Use convention 0 log (0) = 0  or 0 log(0/0) is 0
-    """
-    ref, trial = np.broadcast_arrays(ref, trial)
-    if np.any(ref < 0) or np.any(trial < 0):
-        raise ValueError("Reference and trial densities must be non-negative.")
-
-    operate_on = (ref!=0)
-
-    if np.any(operate_on & (trial == 0)):
-        raise ValueError("Trial density must be nonzero where reference density is positive.")
-
-    terms = np.zeros(ref.shape, dtype=float)
-    # Could also subtract them! (but I would guess this is more numerically stable)
-    terms[operate_on] = ref[operate_on] * (np.log(ref[operate_on]) - np.log(trial[operate_on]))
-    return terms
-
-
 def _radial_sites(part, grid, active_indices):
     if isinstance(grid, MolGrid) and grid.atgrids is not None:
         atom_grids = grid.atgrids
@@ -111,7 +94,7 @@ def _radial_sites(part, grid, active_indices):
     return sites
 
 
-def _radial_klds(part, sites, reference, active_indices, evaluator, threads, fit):
+def _radial_klds(part, sites, reference, active_indices, evaluator, threads, fit, reductions):
     radials = []
     for site, (atom, start, first, last, fractions) in enumerate(sites):
         center, basis = part.centers[site], part.basis_expansions[site]
@@ -137,18 +120,18 @@ def _radial_klds(part, sites, reference, active_indices, evaluator, threads, fit
             density[nonzero] *= fractions[:, site]
             assigned = density
 
-        radials.append(_radial_kld(atom, assigned, site, basis, fit, threads))
+        radials.append(_radial_kld(atom, assigned, site, basis, fit, threads, reductions))
     return radials
 
 
-def _radial_kld(atom, assigned, site, basis, fit, threads):
+def _radial_kld(atom, assigned, site, basis, fit, threads, reductions=kernel):
     radii = atom.rgrid.points
     spherical_average = atom.integrate_angular_coordinates(assigned) / (4 * np.pi)
     if fit is None:
         _, pro_atom = basis.evaluate(radii)
     else:
         pro_atom = fit.sites[site].values(radii**2, logarithmic=True)
-    _, radial = weighted_terms(spherical_average, pro_atom, atom.rgrid.weights * (4 * np.pi * radii**2),
+    _, radial = reductions.weighted_terms(spherical_average, pro_atom, atom.rgrid.weights * (4 * np.pi * radii**2),
                                min(threads, len(radii)), logarithmic=fit is not None)
     return radial
 
@@ -209,7 +192,7 @@ def _native_integrals(part, grid, reference, fit, blocks, tile_size, threads, wo
 def eval_KLD(
     part: Union[KLD_controller, Stockholder_Partitioning, pdtc_file],
     dens: Union[DensityOnGrid, tuple[Grid, Union[np.ndarray, list[float]]], pdtc_file, None] = None,
-    *, threads: PositiveCount | None = None, workers: PositiveCount | None = None,
+    *, threads: PositiveCount | None = None, workers: PositiveCount | None = None, engine: KLDEngine | None = None,
 ) -> KLDResult:
     """Integrate KLD using a stockholder partition or its solution JSON file.
     Supply a molecular file, a (qc-grid Grid, density values) pair, or a DensityOnGrid.
@@ -222,6 +205,9 @@ def eval_KLD(
     if job is not None:
         if dens is not None:
             raise ValueError("A KLD_controller already specifies the wave_function.")
+        if engine is not None:
+            execution = job.job_execution.model_copy(update={"engine": engine})
+            job = job.model_copy(update={"job_execution": execution})
         job.require_inputs()
         dens = job.source_file
         part = job.job_targets.stockholder_weights
@@ -230,13 +216,15 @@ def eval_KLD(
     if job and job.hardware.memory_limit:
         from .memory_job import scoped_result
         return scoped_result(job, threads, workers)
+    selected_engine = job.job_execution.engine if job else engine or "fortran"
     with monitor_process_resources() as usage:
-        result = _integrate(part, dens, job, threads, workers)
+        result = _integrate(part, dens, job, threads, workers, selected_engine)
     result.resource_usage = ProcessResourceUsage.model_validate(usage).model_dump(mode="json")
     return result
 
 
-def _integrate(part, dens, job, threads, workers):
+def _integrate(part, dens, job, threads, workers, engine):
+    reductions = kernel if engine == "fortran" else python_kernel
     tile_size = job.job_execution.tile_size if job else _TILE_POINTS
     threads = threads or (job.hardware.threads if job else None)
     if threads is None:
@@ -278,8 +266,8 @@ def _integrate(part, dens, job, threads, workers):
         elif isinstance(dens, tuple):
             grid, values = dens
         else:
-            options = job.density_evaluation.evaluator_options(threads) if job else {"max_threads": threads}
-            evaluator = DensityEvaluator(molecule, **options)
+            settings_density = job.density_evaluation if job else MolecularDensitySettings()
+            evaluator = DensityEvaluator(molecule, **settings_density.evaluator_options(threads))
             values = evaluator.evaluate(grid.points)
             if job and job.density_evaluation.save_density:
                 output = Path(job.density_evaluation.save_density).resolve()
@@ -299,7 +287,9 @@ def _integrate(part, dens, job, threads, workers):
 
     with tracker.timer("global_and_atomic_kld"):
         fit = GaussianFit.from_partition(part)
-        blocks = _atomic_blocks(part, grid) if fit is not None and fit.quadratic is not None else None
+        blocks = None
+        if engine == "fortran" and fit is not None and fit.quadratic is not None:
+            blocks = _atomic_blocks(part, grid)
         if blocks is not None:
             kld_global, kld_locals, promolecular_integral, kld_radials, radial_seconds = _native_integrals(
                 part, grid, reference, fit, blocks, tile_size, threads, workers)
@@ -315,12 +305,12 @@ def _integrate(part, dens, job, threads, workers):
                 active = rho != 0
                 if fit is None:
                     trial = part.promolecule(coords)
-                    terms, subtotal = weighted_terms(rho, trial, weights, team)
+                    terms, subtotal = reductions.weighted_terms(rho, trial, weights, team)
                     fractions = part.partition_weights(coords[active]) if active.any() else np.empty((0, part.num_sites))
                 else:
                     trial, logs, fractions = fit.samples(coords, rho)
-                    terms, subtotal = weighted_terms(rho, logs, weights, team, logarithmic=True)
-                locals_ = site_integrals(terms[active], fractions, part.num_sites, team)
+                    terms, subtotal = reductions.weighted_terms(rho, logs, weights, team, logarithmic=True)
+                locals_ = reductions.site_integrals(terms[active], fractions, part.num_sites, team)
                 # Each tile writes disjoint slices of the atomic shell samples.
                 offset = active_indices.searchsorted(start)
                 for site, (_, _, first, last, stored) in enumerate(sites):
@@ -352,7 +342,7 @@ def _integrate(part, dens, job, threads, workers):
 
     if blocks is None:
         with tracker.timer("radial_kld"):
-            kld_radials = _radial_klds(part, sites, reference, active_indices, evaluator, threads, fit)
+            kld_radials = _radial_klds(part, sites, reference, active_indices, evaluator, threads, fit, reductions)
     kld_anisotropic = [local - radial for local, radial in zip(kld_locals, kld_radials)]
     timings = wall_seconds(tracker)
     if blocks is not None:

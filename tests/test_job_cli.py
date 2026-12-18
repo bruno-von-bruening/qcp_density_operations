@@ -27,12 +27,24 @@ def test_generate_job_template(tmp_path, monkeypatch, job):
     assert set(settings["hardware"]) == {"threads", "memory_limit"}
     assert not settings["execute"]
 
+    if job in ("ESP", "KLD"):
+        assert settings["density_evaluation"]["backend"] == "native"
+        assert settings["density_evaluation"]["batch_size"] == 8192
+
     # The generated surface recipe uses a percentage and can explicitly disable refinement.
     if job == "ISODENS_SURF":
         assert settings["job_targets"]["refinement_tol_perc"] == 0.01
         cli.run([job, "--no-refinement"])
         disabled = yaml.safe_load(Path("ISODENS_SURF.yml").read_text())
         assert disabled["job_targets"]["refinement_tol_perc"] is None
+
+
+@pytest.mark.parametrize("job", ["KLD", "ESP"])
+def test_python_engine_from_saved_config(tmp_path, monkeypatch, job):
+    monkeypatch.chdir(tmp_path)
+    cli.run([job, "--engine", "python"])
+    saved = cli.load_controller(Path(f"{job}.yml"))
+    assert saved.job_execution.engine == "python"
 
 
 @pytest.mark.parametrize("name", ["H2-surface.json", "H2-surface.json.xz"])

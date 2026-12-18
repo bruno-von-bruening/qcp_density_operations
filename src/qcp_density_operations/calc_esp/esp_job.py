@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from qcp_density_operations.controller.base_controller import InputFile, MolecularDensityController
 
-from .settings import ESPKernelSettings, RangeSeparationSettings, TileSize
+from .settings import ESPExecution, ESPKernelSettings, RangeSeparationSettings
 
 
 DESCRIPTION = "Evaluate electrostatic potential on one or more surfaces."
@@ -17,12 +17,6 @@ class ESPTargets(BaseModel):
     model_config = ConfigDict(extra="forbid")
     surfaces: list[InputFile] = []
     range_separation: RangeSeparationSettings | None = None
-
-
-class ESPExecution(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    engine: Literal["fortran", "numpy"] = "fortran"
-    tile_size: TileSize | None = None
 
 
 class ESPJob(MolecularDensityController):
@@ -46,7 +40,8 @@ class ESPJob(MolecularDensityController):
 
     def kernel_settings(self):
         return ESPKernelSettings(
-            engine=self.job_execution.engine, tile_size=self.job_execution.tile_size,
+            engine=self.job_execution.engine,
+            **({} if self.job_execution.tile_size == "auto" else {"tile_size": self.job_execution.tile_size}),
             range_separation=self.job_targets.range_separation,
         )
 
@@ -56,8 +51,6 @@ CONTROLLER = ESPJob
 
 def add_arguments(parser, input_path):
     parser.add_argument("--surf", dest="job_targets.surfaces", type=input_path, nargs="+")
-    parser.add_argument("--engine", dest="job_execution.engine", choices=("fortran", "numpy"))
-    parser.add_argument("--tile-size", dest="job_execution.tile_size", type=int)
     parser.add_argument("--switch-radius", dest="job_targets.range_separation.radius_bohr", type=float)
     parser.add_argument("--switch-onset", dest="job_targets.range_separation.onset_bohr", type=float)
     parser.add_argument("--switch-iterations", dest="job_targets.range_separation.iterations", type=int)

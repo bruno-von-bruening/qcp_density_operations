@@ -10,7 +10,6 @@ CONTROLLER = KLD_controller
 def add_arguments(parser, input_path):
     parser.add_argument("--density-block-size", dest="density_evaluation.batch_size", type=int)
     parser.add_argument("--workers", dest="job_execution.workers", type=int)
-    parser.add_argument("--tile-size", dest="job_execution.tile_size", type=int)
     parser.add_argument("--part", dest="job_targets.stockholder_weights", type=input_path, metavar="<stockholder_weight_file>")
 
 

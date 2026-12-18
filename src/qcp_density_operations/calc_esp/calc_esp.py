@@ -8,7 +8,7 @@ from qcp_objects.objects.grids import interaction_map
 from qcp_global_utils.environment.file_handling import dump_content_to_file, load_json_or_yaml
 from .driver import ESP_driver
 
-from .settings import ESPKernelSettings
+from .settings import DEFAULT_FORTRAN_TILE_SIZE, ESPKernelSettings
 from .statistics import write_statistics
 
 avail_modi=['fortran','numpy']
@@ -34,10 +34,20 @@ def calc_esp(
         raise ValueError('Choose either read_grid or write_grid')
     if write_grid is not None and any(write_grid.resolve() == Path(surface).resolve() for surface in input):
         raise ValueError('Grid output would overwrite an input surface')
+    print(f"ESP calculation for {fchk_file} using the {settings.engine} engine", flush=True)
+    if settings.engine == "fortran":
+        if settings.tile_size is None and settings.range_separation is None:
+            print("ESP kernel: one surface vertex at a time", flush=True)
+        else:
+            print(f"ESP kernel: {settings.tile_size or DEFAULT_FORTRAN_TILE_SIZE} surface vertices per tile", flush=True)
+    if read_grid is not None:
+        print(f"Loading density grid from {read_grid}", flush=True)
     driver = ESP_driver(fchk_file, eval_kernel=settings, read_grid=read_grid, charge_thres=charge_thres,
-                        density_options=density_options)
+                        density_options=density_options, report_progress=True)
     tracker = driver.tracker
     charge_violation = driver.charge_violation
+    print(f"Integration grid: {len(driver.density_grid.points):,} points, "
+          f"electron count error {charge_violation:.3g} (tolerance {charge_thres:g})", flush=True)
     results = {
         'files': {'esp-maps': {}},
         'kernel_settings': settings.model_dump(),
@@ -55,7 +65,7 @@ def calc_esp(
         # Load surface
         surface = load_json_or_yaml(inp)
         points = np.asarray(surface['vertices'])
-        print(f"Loaded file {inp} Number of points to be evaluated: {len(points)}")
+        print(f"Surface {i + 1}/{len(input)}: evaluating ESP at {len(points):,} vertices from {inp}", flush=True)
 
         # Calculate ESP
         tracker.add_time_point(f"Start ESP Evaluation (#{i}) for {inp}")
@@ -85,6 +95,7 @@ def calc_esp(
             if name is None:
                 name = os.path.basename(inp).removesuffix('.xz').removesuffix('.gz').replace('_surf.json','').replace('.json','') + '_mapsurf.json'
             drop_path = str(obj.to_values_file(name))
+            print(f"Wrote ESP map to {drop_path}", flush=True)
             results['files']['esp-maps'].update({drop_path:{
                 'isodensity_value': obj.meta.iso_density_value,
                 'surface_file': inp,

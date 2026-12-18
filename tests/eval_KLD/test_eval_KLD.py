@@ -189,7 +189,8 @@ def test_native_multitile_kld_matches_numpy(partition, monkeypatch, threads, wor
     np.testing.assert_allclose(result.kld_global, terms.sum(), atol=1e-13)
     np.testing.assert_allclose(result.kld_locals, terms @ fractions, atol=1e-13)
 
-def test_positive_gaussian_tail_contributes_to_all_klds(partition):
+@pytest.mark.parametrize("engine", ["python", "fortran"])
+def test_positive_gaussian_tail_contributes_to_all_klds(partition, engine):
     # Coincident analytic sites give exact weights 1/4 and 3/4, even when
     # both fitted densities round to zero at r=40. The reference is positive.
     from qcp_density_operations.eval_KLD.gaussian_fit import GaussianFit
@@ -207,7 +208,7 @@ def test_positive_gaussian_tail_contributes_to_all_klds(partition):
     # Put the tail on its own shell so its contribution is visible directly.
     outer = AtomGrid(OneDGrid(radii[1:], np.array([0.4])), degrees=[11])
     rho = np.full(outer.size, np.exp(-400.))
-    result = eval_KLD(partition, (outer, rho))
+    result = eval_KLD(partition, (outer, rho), engine=engine)
     expected = 4 * np.pi * 40**2 * 0.4 * rho[0] * (-400 - np.log(2.) * (1 - 1600))
     np.testing.assert_allclose(result.kld_global, expected, rtol=1e-12, atol=0)
     np.testing.assert_allclose(result.kld_locals, expected * np.array([0.25, 0.75]), rtol=1e-12, atol=0)
@@ -260,5 +261,26 @@ def test_atom_stream_matches_reference_with_reordered_centers(partition, monkeyp
     result = eval_KLD(partition, (grid, rho), threads=4, workers=2)
     monkeypatch.setattr(module, "_atomic_blocks", lambda part, grid: None)
     expected = eval_KLD(partition, (grid, rho))
+    def unexpected_native_call():
+        pytest.fail("Python KLD loaded the Fortran kernel")
+
+    monkeypatch.setattr(module.kernel, "_library", unexpected_native_call)
+    python_result = eval_KLD(partition, (grid, rho), engine="python", threads=4, workers=2)
     for key in ("kld_global", "kld_locals", "kld_anisotropic"):
         np.testing.assert_allclose(getattr(result, key), getattr(expected, key), atol=1e-13)
+        np.testing.assert_allclose(getattr(python_result, key), getattr(result, key), atol=1e-13)
+
+
+@pytest.mark.parametrize("logarithmic", [False, True])
+def test_weighted_kld_matches_at_every_point(logarithmic):
+    from qcp_density_operations.eval_KLD import kernel, python_kernel
+
+    ref = np.array([0., 0.4, 1., 1.e-300, 3.])
+    trial = np.array([0., 1.2, 1., 1.e-310, 0.3])
+    if logarithmic:
+        trial = np.array([-np.inf, np.log(1.2), 0., -910., np.log(0.3)])
+    weights = np.array([2., 1.5, 0.3, 2., -0.5])
+    expected, total = kernel.weighted_terms(ref, trial, weights, logarithmic=logarithmic)
+    actual, subtotal = python_kernel.weighted_terms(ref, trial, weights, logarithmic=logarithmic)
+    np.testing.assert_allclose(actual, expected, rtol=2e-14, atol=0.)
+    assert subtotal == pytest.approx(total)

@@ -33,6 +33,13 @@ For a single-centre molecular ESP, pass `--expansion-center X Y Z` to `MUL_ESP`
 with coordinates in bohr. For example, `--expansion-center 0 0 0 --ranks max2`
 evaluates the molecular expansion about the origin through quadrupole order.
 
+KLD and ESP accept `--engine fortran` (default) and `--engine python`,
+or the same values under `job_execution.engine` in YAML. Python KLD uses NumPy
+for the pointwise terms and the global, atomic and radial integrals. Its tiles
+and worker count follow the same settings as Fortran KLD. For a wavefunction
+job, `density_evaluation.backend` independently selects how density is sampled.
+For example, `qcp_dens -c KLD.yml --engine python --execute` selects Python KLD.
+
 Generated job configurations and reports use `.yml`. Explicit `.yaml` paths are also supported.
 Job YAML files share `hardware`, with optional `threads` and `memory_limit`.
 KLD and ESP can read previously evaluated molecular-grid densities with
@@ -88,15 +95,16 @@ number of closed bodies (`job_targets.bodies`, default 1), and the triangle coun
 for genus-zero bodies. A failed check stops the calculation. Each surface entry in
 `results.yml` gives the vertex count. Tracker timings are in `wall_seconds`.
 
-For Fortran ESP, pass `--tile-size N` on the command line or `settings=ESPKernelSettings(tile_size=N)` to
-`calc_esp` or `esp_rho_calc` to process N surface vertices per tile. Omitting
-the option uses the original kernel. Use `hardware.threads` or `--threads` to control parallel tiles. Rebuild the native library when updating an existing installation.
+Fortran ESP processes 32 surface vertices per tile by default. Generated ESP
+configs use `job_execution.tile_size: auto` to select this default for Fortran.
+NumPy has no tile size. Set an integer in the YAML or pass `--tile-size N` to
+choose a different Fortran tile size. Use `hardware.threads` or `--threads` to
+control parallel tiles.
 
-For a baseline comparison, run the same FCHK and surface with the same
-thread settings. Omit `--tile-size` for the untiled Fortran calculation,
-then repeat with `--tile-size 32` or `--tile-size 128`. For timings of the
-original Python wrapper and native kernel together, build revision `328557e`
-in a separate checkout.
+For an untiled baseline, set `job_execution.tile_size: null` with range separation
+disabled, or pass `ESPKernelSettings(tile_size=None)` in Python. Existing YAML
+files with an explicit null retain that behavior. Range separation always uses
+the tiled Fortran kernel when running with Fortran.
 
 ### ESP settings
 
@@ -151,6 +159,11 @@ potential_au = driver.evaluate(points_bohr)
 ```
 
 ### Automatic density evaluation settings
+
+KLD and ESP jobs default to the native Fortran density backend with 8,192 points
+per batch. Each batch is processed in tiles of up to 256 points. Set
+`density_evaluation.backend` and `density_evaluation.batch_size` in the job YAML
+to override those defaults.
 
 `DensityEvaluator(molecule).evaluate(points)` uses the native Fortran kernel
 when available. It contracts the supplied AO density matrix on 256-point tiles,
@@ -265,7 +278,8 @@ job_execution:
   workers: 2
   tile_size: 8192
 density_evaluation:
-  batch_size: null
+  backend: native
+  batch_size: 8192
 hardware:
   threads: 4
   memory_limit: 8G

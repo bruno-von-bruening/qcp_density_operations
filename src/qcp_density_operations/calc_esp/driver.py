@@ -2,12 +2,15 @@
 from importlib.resources import files
 from functools import cached_property
 from pathlib import Path
+from time import perf_counter
 from typing import NamedTuple
 
 import numpy as np
 from qcp_global_utils.information.tracker import Tracker
 
+from qcp_density_operations.controller.base_controller import MolecularDensitySettings
 from qcp_density_operations.density_eval import DensityEvaluator
+from qcp_density_operations.density_eval.evaluator import first_batch_estimate
 from qcp_density_operations.grid_settings import MolecularGridSettings
 from qcp_density_operations.density_eval.grid_cache import file_digest, load_grid, save_grid
 from qcp_density_operations.objects.density_grid import load_molecule
@@ -32,9 +35,11 @@ class ESP_driver:
     """Own a wavefunction, its quadrature, and the settings for evaluating total ESP."""
 
     def __init__(self, fchk_file, *, eval_kernel: ESPKernelSettings = ESPKernelSettings(),
-                 read_grid=None, charge_thres=1e-4, density_options=None):
+                 read_grid=None, charge_thres=1e-4, density_options=None, report_progress=False):
+        self.report_progress = report_progress
         self.eval_kernel = eval_kernel
-        self.density_options = dict(density_options or {})
+        self.density_options = MolecularDensitySettings().evaluator_options(None)
+        self.density_options.update(density_options or {})
         self.source = Path(fchk_file).resolve()
         self.source_digest = file_digest(self.source)
         self.tracker = Tracker()
@@ -43,7 +48,7 @@ class ESP_driver:
         if read_grid is None:
             grid = MolecularGridSettings.density_defaults().build(self.molecule, store=False)
             self.tracker.add_time_point("Made Integration Grid")
-            self.density_grid = PreparedGrid(grid.points, grid.weights, self.density_at(grid.points))
+            self.density_grid = PreparedGrid(grid.points, grid.weights, self.density_at(grid.points, stage="Integration grid density"))
             self.tracker.add_time_point("Density Evaluation")
         else:
             self.density_grid = PreparedGrid(*load_grid(read_grid, self.source_digest))
@@ -64,12 +69,22 @@ class ESP_driver:
     def density_evaluator(self):
         return DensityEvaluator(self.molecule, **self.density_options)
 
-    def density_at(self, points):
+    def density_at(self, points, *, stage="Surface point density"):
         """Evaluate electron density in electrons/bohr³ on coordinates in bohr."""
         points = np.asarray(points, dtype=float)
         if points.ndim != 2 or points.shape[1] != 3:
             raise ValueError("Expected coordinates with shape (N, 3)")
-        return self.density_evaluator.evaluate(points)
+        evaluator = self.density_evaluator
+        if not self.report_progress:
+            return evaluator.evaluate(points)
+        print(f"{stage}: evaluating {len(points):,} points with {evaluator.backend}", flush=True)
+        started = perf_counter()
+
+        def report(completed):
+            estimate = first_batch_estimate(completed, len(points), perf_counter() - started)
+            print(f"{stage}: {estimate}", flush=True)
+
+        return evaluator.evaluate(points, on_first_batch=report)
 
     def evaluate(self, points):
         """Return total ESP in atomic units at Cartesian coordinates in bohr."""

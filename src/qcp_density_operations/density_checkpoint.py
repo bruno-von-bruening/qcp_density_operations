@@ -16,6 +16,7 @@ import yaml
 from qcp_density_operations.util.environment import DENSITY_BACKENDS
 
 from .density_eval import DensityEvaluator
+from .density_eval.evaluator import first_batch_estimate
 from .grid_settings import MolecularGridSettings, grid_array_hash, grid_config_hash
 
 
@@ -129,11 +130,7 @@ def prepare_density_checkpoint(fchk, grid, output, *, block_size=None, max_threa
         if on_first_batch is not None:
             on_first_batch(completed)
         else:
-            remaining = quadrature.size - completed
-            eta = (perf_counter() - started) * remaining / completed
-            logging.getLogger(__name__).info(
-                "Estimate after first block (%d blocks remaining), %d/%d density points complete, %.1f s remaining.",
-                block_count - 1, completed, quadrature.size, eta)
+            logging.getLogger(__name__).info(first_batch_estimate(completed, quadrature.size, perf_counter() - started))
 
     started = perf_counter()
     density = evaluator.evaluate(quadrature.points, on_first_batch=first_batch)

@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from qcp_density_operations.controller.base_controller import InputFile, MolecularDensityController, PositiveCount
+from qcp_density_operations.controller.base_controller import EngineConfig, InputFile, MolecularDensityController, PositiveCount
 from qcp_density_operations.grid_settings import MolecularGridSettings
 
 
@@ -12,10 +12,11 @@ class KLDTargets(BaseModel):
     grid: MolecularGridSettings | None = None
 
 
-class KLDExecution(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+KLDEngine = Literal["fortran", "python"]
+
+
+class KLDExecution(EngineConfig[KLDEngine]):
     workers: PositiveCount | None = None
-    tile_size: PositiveCount = 8192
 
 
 class KLD_controller(MolecularDensityController):

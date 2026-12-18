@@ -3,7 +3,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-TileSize = Annotated[int, Field(strict=True, gt=0, le=2**31 - 1)]
+from qcp_density_operations.controller.base_controller import EngineConfig, PositiveCount
+
+DEFAULT_FORTRAN_TILE_SIZE = 32
+TileSize = PositiveCount
 SwitchOnset = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 SwitchRadius = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 SwitchIterations = Annotated[int, Field(strict=True, ge=1, le=5)]
@@ -26,12 +29,17 @@ class RangeSeparationSettings(BaseModel):
         return self
 
 
-class ESPKernelSettings(BaseModel):
+class ESPExecution(EngineConfig[Literal["fortran", "python", "numpy"]]):
+    tile_size: TileSize | Literal["auto"] | None = "auto"
+
+
+class ESPKernelSettings(ESPExecution):
     """Evaluation engine, optional Fortran tiling and optional range separation."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-    engine: Literal["fortran", "numpy"] = "fortran"
-    tile_size: TileSize | None = None
+    tile_size: TileSize | None = Field(
+        default_factory=lambda data: DEFAULT_FORTRAN_TILE_SIZE if data.get('engine') == 'fortran' else None
+    )
     range_separation: RangeSeparationSettings | None = None
 
     @model_validator(mode="after")
@@ -58,6 +66,8 @@ class ESPKernelSettings(BaseModel):
             if switch_iterations is not None:
                 values["iterations"] = switch_iterations
             profile = RangeSeparationSettings(**values)
-        return ESPKernelSettings(engine=self.engine if engine is None else engine,
-                                 tile_size=self.tile_size if tile_size is None else tile_size,
+        engine = engine or self.engine
+        if engine != self.engine and tile_size is None:
+            return ESPKernelSettings(engine=engine, range_separation=profile)
+        return ESPKernelSettings(engine=engine, tile_size=self.tile_size if tile_size is None else tile_size,
                                  range_separation=profile)

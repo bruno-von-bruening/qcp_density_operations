@@ -49,6 +49,13 @@ def _local_mkl_limit(threads):
         mkl.set_num_threads_local(previous)
 
 
+def first_batch_estimate(completed, total, elapsed):
+    remaining = total - completed
+    blocks = (remaining + completed - 1) // completed
+    return (f"Estimate after first block ({blocks} blocks remaining), "
+            f"{completed}/{total} density points complete, {elapsed * remaining / completed:.1f} s remaining.")
+
+
 class DensityEvaluator:
     """Reuse the AO basis and spin-summed density matrix. Coordinates are in bohr."""
 
