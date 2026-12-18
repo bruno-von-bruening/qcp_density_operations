@@ -213,15 +213,18 @@ def IsoDensSurf(
         # Make box size iso_dens dependant
         margin_size=get_margin(iso_densities)
 
-        with tracker.timer(f"Prepare density lattice (spacing={grid_dens})"):
-            lattice = prepare_lattice(
-                evaluate, coordinates, margin_size, grid_dens, min(iso_densities),
-                refinement_levels=refinement_levels, max_coarse_spacing=max_coarse_spacing,
-                max_box_expansions=max_box_expansions, density_cache=density_cache, source_digest=source_digest,
-            )
+        lattice = prepare_lattice(
+            evaluate, coordinates, margin_size, grid_dens, min(iso_densities),
+            refinement_levels=refinement_levels, max_coarse_spacing=max_coarse_spacing,
+            max_box_expansions=max_box_expansions, density_cache=density_cache, source_digest=source_digest,
+            timer=tracker.timer,
+        )
         dims = lattice.bounds
         stride = 2**lattice.levels
-        print(f"Starting spacing {grid_dens * stride:g} bohr, {lattice.levels} subdivisions")
+        if lattice.levels:
+            print(f"Starting spacing {grid_dens * stride:g} bohr, {lattice.levels} subdivisions")
+        else:
+            print(f"Grid spacing {grid_dens:g} bohr, 0 subdivisions")
 
         ### Marching cubes for the given density
         for target_index, isod in enumerate(iso_densities):

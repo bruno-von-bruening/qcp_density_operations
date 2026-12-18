@@ -1,5 +1,7 @@
 """Cartesian lattices in bohr, anchored at the lower padded molecular bounds."""
 
+from contextlib import nullcontext
+
 import numpy as np
 
 from .lattice_cache import LatticeDensity
@@ -74,7 +76,7 @@ def _sample_faces(evaluate, sites, origin, spacing, cached, stride, expansion):
 
 def prepare_lattice(evaluate, coordinates, margin, spacing, target, *, refinement_levels=None,
                     max_coarse_spacing=DEFAULT_MAX_COARSE_SPACING, max_box_expansions=16,
-                    density_cache=None, source_digest=None):
+                    density_cache=None, source_digest=None, timer=nullcontext):
     """Check fine-grid faces first, expanding in whole coarse cells until all are below target."""
     if max_box_expansions < 0:
         raise ValueError("max_box_expansions must be nonnegative")
@@ -82,6 +84,14 @@ def prepare_lattice(evaluate, coordinates, margin, spacing, target, *, refinemen
     levels = subdivision_levels(spacing, minimum, max_coarse_spacing, refinement_levels)
     stride = 2**levels
     coarse_spacing = stride * spacing
+    grid_name = "initial density grid" if levels else "density grid"
+    with timer(f"Set up {grid_name} (spacing={coarse_spacing:g} bohr)"):
+        return _sample_lattice(evaluate, minimum, spacing, target, levels, stride, coarse_spacing,
+                               max_box_expansions, density_cache, source_digest)
+
+
+def _sample_lattice(evaluate, minimum, spacing, target, levels, stride, coarse_spacing,
+                    max_box_expansions, density_cache, source_digest):
     cells = _cell_counts(minimum, coarse_spacing)
     origin = minimum[0]
     history = []
