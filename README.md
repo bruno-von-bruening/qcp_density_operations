@@ -29,11 +29,20 @@ qcp_dens KLD --wfn water.fchk --part solution.json --execute
 qcp_dens EXPORT --in-place -f install/qcp_dens_env.yml
 ```
 
+`MUL_ESP` defaults to the tiled Fortran evaluator for multipole ranks 0–5.
+Existing commands and YAML inputs use it automatically after rebuilding the
+package. Set `job_execution.engine: qcp_objects` or pass `--engine qcp_objects`
+to use the original evaluator. Fortran tiles contain up to 8,192 vertices by
+default. Use `--tile-size` to set the number of vertices, `--threads` to set
+the OpenMP thread budget, and `--memory-limit` to cap the job's process tree.
+The YAML equivalents are `job_execution.tile_size`, `hardware.threads`, and
+`hardware.memory_limit`.
+
 For a single-centre molecular ESP, pass `--expansion-center X Y Z` to `MUL_ESP`
 with coordinates in bohr. For example, `--expansion-center 0 0 0 --ranks max2`
 evaluates the molecular expansion about the origin through quadrupole order.
 
-KLD and ESP accept `--engine fortran` (default) and `--engine python`,
+KLD, ESP and MUL_ESP all accept `--engine fortran` (default) and `--engine python`,
 or the same values under `job_execution.engine` in YAML. Python KLD uses NumPy
 for the pointwise terms and the global, atomic and radial integrals. Its tiles
 and worker count follow the same settings as Fortran KLD. For a wavefunction

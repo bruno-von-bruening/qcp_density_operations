@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from qcp_density_operations.controller.base_controller import InputFile, JobController
+from qcp_density_operations.controller.base_controller import EngineConfig, InputFile, JobController
 
 
 DESCRIPTION = "Evaluate the distributed multipole potential on a grid."
@@ -18,10 +18,15 @@ class MultipoleTargets(BaseModel):
     expansion_center: tuple[float, float, float] | None = None
 
 
+class MultipoleExecution(EngineConfig[Literal["fortran", "python", "qcp_objects"]]):
+    """Tiled Fortran DMP evaluation or the qcp_objects reference engine."""
+
+
 class MultipoleJob(JobController):
     required_inputs = (("job_targets.multipoles",), ("job_targets.grid",))
     job: Literal["MUL_ESP"] = "MUL_ESP"
     job_targets: MultipoleTargets = MultipoleTargets()
+    job_execution: MultipoleExecution = MultipoleExecution()
     output_file: str = "test.map.json"
 
 
@@ -36,7 +41,7 @@ def add_arguments(parser, input_path):
 
 
 def execute(config):
-    from qcp_objects.operations.calculate_esp_dmp import calculate_esp_dmp
+    from qcp_objects.objects.properties import DistributedMultipoleMoments
 
     config.require_inputs()
     targets = config.job_targets
@@ -47,7 +52,6 @@ def execute(config):
     moments = targets.multipoles
     ranks = targets.ranks
     if targets.expansion_center is not None:
-        from qcp_objects.objects.properties import DistributedMultipoleMoments
         from .molecular_expansion import molecular_expansion
 
         source = load_json_or_yaml(moments) if str(moments).endswith(".json") else {}
@@ -74,7 +78,22 @@ def execute(config):
             moments = stream.name
 
     # Publish the exact statistics produced by the multipole calculation.
-    calculate_esp_dmp(moments, targets.grid, ranks, ofile=config.output_file, results_file="results.yml", values_only=True)
-    report = load_json_or_yaml("results.yml")
+    execution = config.job_execution
+    if execution.engine == "fortran":
+        from qcp_objects.objects.grids import TriangulatedSurface
+        from .dmp import multipole_map
+
+        mapped = multipole_map(DistributedMultipoleMoments(moments), TriangulatedSurface(targets.grid),
+                               ranks, execution.tile_size)
+        report = {
+            "files": {"map": str(mapped.to_values_file(config.output_file))},
+            "results": {"statistical_indicators": mapped.gen_statistical_indicators()},
+        }
+    else:
+        from qcp_objects.operations.calculate_esp_dmp import calculate_esp_dmp
+
+        calculate_esp_dmp(moments, targets.grid, ranks, ofile=config.output_file,
+                          results_file="results.yml", values_only=True)
+        report = load_json_or_yaml("results.yml")
     report["files"]["statistics"] = write_statistics(report["results"]["statistical_indicators"], "multipolar")
     dump_content_to_file(report, "results.yml")

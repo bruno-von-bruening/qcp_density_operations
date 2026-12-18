@@ -39,7 +39,7 @@ def test_generate_job_template(tmp_path, monkeypatch, job):
         assert disabled["job_targets"]["refinement_tol_perc"] is None
 
 
-@pytest.mark.parametrize("job", ["KLD", "ESP"])
+@pytest.mark.parametrize("job", ["KLD", "ESP", "MUL_ESP"])
 def test_python_engine_from_saved_config(tmp_path, monkeypatch, job):
     monkeypatch.chdir(tmp_path)
     cli.run([job, "--engine", "python"])
@@ -157,7 +157,7 @@ def test_multipole_job_uses_qcp_objects(tmp_path, monkeypatch):
     monkeypatch.setattr(operation, "calculate_esp_dmp", calculate)
     Path("H2.mom").touch()
     Path("surface.json").touch()
-    cli.run(["MUL_ESP", "--mom", "H2.mom", "--grid", "surface.json", "--ranks", "max1", "--execute"])
+    cli.run(["MUL_ESP", "--mom", "H2.mom", "--grid", "surface.json", "--ranks", "max1", "--engine", "qcp_objects", "--execute"])
     assert calls == [("H2.mom", "surface.json", "max1", "test.map.json")]
     report = yaml.safe_load(Path("results.yml").read_text())
     assert yaml.safe_load(Path(report["files"]["statistics"]).read_text()) == {"mean": 1.0}

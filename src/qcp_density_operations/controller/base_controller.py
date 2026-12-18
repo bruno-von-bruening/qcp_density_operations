@@ -24,7 +24,7 @@ Engine = TypeVar("Engine", bound=str)
 
 
 class EngineConfig(BaseModel, Generic[Engine]):
-    """Engine selection and tile size shared by KLD and ESP."""
+    """Engine selection and tile size shared by KLD, ESP and distributed multipoles."""
 
     model_config = ConfigDict(extra="forbid")
     engine: Engine = "fortran"
@@ -175,9 +175,9 @@ class MolecularDensityController(density_eval_controller):
 
 
 def add_common_arguments(parser, input_path, controller):
-    execution = controller.model_fields.get("job_execution")
-    if execution is not None and issubclass(execution.annotation, EngineConfig):
-        engines = get_args(execution.annotation.model_fields["engine"].annotation)
+    execution = controller.model_fields["job_execution"].annotation
+    if issubclass(execution, EngineConfig):
+        engines = get_args(execution.model_fields["engine"].annotation)
         parser.add_argument("--engine", dest="job_execution.engine", choices=engines)
         parser.add_argument("--tile-size", dest="job_execution.tile_size", type=int)
     if issubclass(controller, density_eval_controller):
