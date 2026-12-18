@@ -46,7 +46,7 @@ KLD, ESP and MUL_ESP all accept `--engine fortran` (default) and `--engine pytho
 or the same values under `job_execution.engine` in YAML. Python KLD uses NumPy
 for the pointwise terms and the global, atomic and radial integrals. Its tiles
 and worker count follow the same settings as Fortran KLD. For a wavefunction
-job, `density_evaluation.backend` independently selects how density is sampled.
+job, `density_evaluation.engine` independently selects how density is sampled.
 For example, `qcp_dens -c KLD.yml --engine python --execute` selects Python KLD.
 
 Generated job configurations and reports use `.yml`. Explicit `.yaml` paths are also supported.
@@ -57,8 +57,10 @@ KLD and ESP can read previously evaluated molecular-grid densities with
 The corresponding CLI options are `--density-file` and `--save-density`.
 KLD uses the HORTON density checkpoint format, and ESP uses its own grid archive.
 The memory cap uses a systemd user scope when set. Jobs that evaluate electron
-density share `density_evaluation`, with `wave_function`, `backend`, and
-`batch_size`. Each job specifies the desired result and how to compute it under
+density share `density_evaluation`, with `wave_function`, `engine`, and
+`tile_size`. Use `--density-engine` and `--density-tile-size` to override them.
+Older YAML files may still use `backend: native` for Fortran and `batch_size` for the point count.
+Each job specifies the desired result and how to compute it under
 its own `job_targets` and, where applicable, `job_execution`. Job runs write a YAML result report
 and any mesh or map files. During execution, the same process-tree monitor used
 by qcp_run_horton samples the job and its children. After success or a calculation
@@ -80,7 +82,8 @@ job_execution:
   max_box_expansions: 16
 density_evaluation:
   wave_function: water.fchk
-  backend: auto
+  engine: auto
+  tile_size: null
 output_file: surface.json.xz
 execute: false
 hardware:
@@ -111,7 +114,7 @@ choose a different Fortran tile size. Use `hardware.threads` or `--threads` to
 control parallel tiles.
 
 For an untiled baseline, set `job_execution.tile_size: null` with range separation
-disabled, or pass `ESPKernelSettings(tile_size=None)` in Python. Existing YAML
+disabled, or pass `ESPKernelSettings(tile_size=None, range_separation=None)` in Python. Existing YAML
 files with an explicit null retain that behavior. Range separation always uses
 the tiled Fortran kernel when running with Fortran.
 
@@ -119,8 +122,7 @@ the tiled Fortran kernel when running with Fortran.
 
 `ESPKernelSettings` holds the engine, tile size and an optional
 `RangeSeparationSettings` model. Both are available from
-`qcp_density_operations.calc_esp`. The example below enables range separation
-and shows all of the Becke switch parameters.
+`qcp_density_operations.calc_esp`. The example below shows all of the Becke switch parameters.
 
 ```yaml
 job: ESP
@@ -130,7 +132,7 @@ job_targets:
     switch: becke
     onset_bohr: 0.0
     radius_bohr: 0.2
-    iterations: 1
+    iterations: 3
     density_order: 0
 job_execution:
   engine: fortran
@@ -171,8 +173,8 @@ potential_au = driver.evaluate(points_bohr)
 
 KLD and ESP jobs default to the native Fortran density backend with 8,192 points
 per batch. Each batch is processed in tiles of up to 256 points. Set
-`density_evaluation.backend` and `density_evaluation.batch_size` in the job YAML
-to override those defaults.
+`density_evaluation.engine` and `density_evaluation.tile_size` in the job YAML
+to select the evaluator and the number of points per batch.
 
 `DensityEvaluator(molecule).evaluate(points)` uses the native Fortran kernel
 when available. It contracts the supplied AO density matrix on 256-point tiles,
@@ -287,8 +289,8 @@ job_execution:
   workers: 2
   tile_size: 8192
 density_evaluation:
-  backend: native
-  batch_size: 8192
+  engine: fortran
+  tile_size: 8192
 hardware:
   threads: 4
   memory_limit: 8G
@@ -369,15 +371,12 @@ problem yet. As I remember this occurs for large angular grids.
 
 ## Range-separated ESP integral
 
-When range separation is enabled, the Becke switch defaults to **0.20 bohr and one iteration**.
-We chose these defaults from a quick numerical study comparing ESP against Psi4 for
-four molecules. On the original C₂₄H₁₂ evaluation points this setting gave the
-lowest RMS deviation for both wavefunctions tested. The preferred radius varied
-with the target surface. The local `benchmarks` branch contains the results in
+Density ESP uses the Becke switch by default with **0.20 bohr and three iterations**.
+Set `job_targets.range_separation: null` in YAML or pass `ESPKernelSettings(range_separation=None)`
+in Python for the unswitched integral. Earlier benchmarks compared radii and iteration counts across target surfaces. The local `benchmarks` branch contains the results in
 `investigations/grid_acc_and_perform/surface_accuracy.md`.
 
-Enable the short-range density approximation with `--switch-radius`
-or set a radius explicitly, for example `--switch-radius 0.05`. In Python, pass
+Override the outer radius with `--switch-radius 0.05`. In Python, pass
 `settings=ESPKernelSettings(range_separation=RangeSeparationSettings(radius_bohr=0.2))` to `calc_esp`. The low-level `esp_rho_calc` also takes
 `target_density`, the electron density at each target in electrons/bohr³.
 

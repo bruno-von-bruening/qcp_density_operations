@@ -16,7 +16,7 @@ DESCRIPTION = "Evaluate electrostatic potential on one or more surfaces."
 class ESPTargets(BaseModel):
     model_config = ConfigDict(extra="forbid")
     surfaces: list[InputFile] = []
-    range_separation: RangeSeparationSettings | None = None
+    range_separation: RangeSeparationSettings | None = RangeSeparationSettings()
 
 
 class ESPJob(MolecularDensityController):

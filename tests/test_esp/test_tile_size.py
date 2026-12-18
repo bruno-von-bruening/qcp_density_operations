@@ -14,8 +14,8 @@ def test_tile_size_preserves_fortran_quadrature(size):
     targets[:, 0] = [0.0, 0.9e-5, 1e-5, 1.1e-5, 0.2, 1.0, 2.0]
     args = (targets, [[0, 0, 0], [1, 0, 0]], [1.5, 0.5], [2.0, 3.0])
     lib = get_fortran_lib()
-    expected = esp_rho_calc(*args, calc_lib=lib, settings=ESPKernelSettings(tile_size=None))
-    result = esp_rho_calc(*args, calc_lib=lib, settings=ESPKernelSettings(tile_size=size))
+    expected = esp_rho_calc(*args, calc_lib=lib, settings=ESPKernelSettings(range_separation=None, tile_size=None))
+    result = esp_rho_calc(*args, calc_lib=lib, settings=ESPKernelSettings(range_separation=None, tile_size=size))
     np.testing.assert_allclose(result, expected, rtol=1e-14, atol=1e-14)
 
 

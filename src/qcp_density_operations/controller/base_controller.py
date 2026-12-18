@@ -1,13 +1,11 @@
 from operator import attrgetter
 from pathlib import Path
-from typing import Annotated, ClassVar, Generic, TypeVar, get_args
+from typing import Annotated, ClassVar, Generic, Literal, TypeVar, get_args
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, WrapValidator, field_validator, model_validator
 from qcp_global_utils.parser.parser import controller_model, is_placeholder
 from qcp_global_utils.pydantic.pydantic import pdtc_file
-
-from qcp_density_operations.util.environment import DENSITY_BACKENDS, DensityBackend
 
 
 def _allow_placeholder(value, validate_file):
@@ -49,19 +47,35 @@ class HardwareSettings(BaseModel):
         return validate_memory_limit(value)
 
 
-class DensityEvaluationSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+DensityEngine = Literal["auto", "fortran", "gbasis"]
+
+
+class DensityEvaluationSettings(EngineConfig[DensityEngine]):
     wave_function: InputFile | None = controller_model.make_placeholder("fchk_file")
-    backend: DensityBackend = "auto"
-    batch_size: PositiveCount | None = None
+    engine: DensityEngine = "auto"
+    tile_size: PositiveCount | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_options(cls, options):
+        if not isinstance(options, dict):
+            return options
+        options = dict(options)
+        for old, new in (("backend", "engine"), ("batch_size", "tile_size")):
+            if old in options:
+                options.setdefault(new, options.pop(old))
+        if options.get("engine") == "native":
+            options["engine"] = "fortran"
+        return options
 
     def evaluator_options(self, threads):
-        return dict(backend=self.backend, batch_size=self.batch_size, max_threads=threads)
+        backend = "native" if self.engine == "fortran" else self.engine
+        return dict(backend=backend, batch_size=self.tile_size, max_threads=threads)
 
 
 class MolecularDensitySettings(DensityEvaluationSettings):
-    backend: DensityBackend = "native"
-    batch_size: PositiveCount | None = 8192
+    engine: DensityEngine = "fortran"
+    tile_size: PositiveCount | None = 8192
     density_file: InputFile | None = None
     save_density: str | None = None
 
@@ -159,6 +173,14 @@ class density_eval_controller(JobController):
     density_evaluation: DensityEvaluationSettings = DensityEvaluationSettings()
     legacy_fields = {"wave_function": "density_evaluation.wave_function"}
 
+    @classmethod
+    def normalize_settings(cls, settings):
+        settings = super().normalize_settings(settings)
+        # Translate saved names before CLI overrides are merged with job defaults.
+        if isinstance(settings, dict) and "density_evaluation" in settings:
+            settings["density_evaluation"] = DensityEvaluationSettings.normalize_options(settings["density_evaluation"])
+        return settings
+
     @property
     def source_file(self):
         path = self.density_evaluation.wave_function
@@ -182,8 +204,13 @@ def add_common_arguments(parser, input_path, controller):
         parser.add_argument("--tile-size", dest="job_execution.tile_size", type=int)
     if issubclass(controller, density_eval_controller):
         parser.add_argument("--wfn", dest="density_evaluation.wave_function", type=input_path, metavar="<fchk_file>")
-        parser.add_argument("--backend", dest="density_evaluation.backend", choices=DENSITY_BACKENDS)
-        parser.add_argument("--batch-size", dest="density_evaluation.batch_size", type=int)
+        engine_flags = ["--density-engine", "--backend"]
+        tile_flags = ["--density-tile-size", "--batch-size"]
+        if not issubclass(execution, EngineConfig):
+            engine_flags.append("--engine")
+            tile_flags.append("--tile-size")
+        parser.add_argument(*engine_flags, dest="density_evaluation.engine", choices=(*get_args(DensityEngine), "native"))
+        parser.add_argument(*tile_flags, dest="density_evaluation.tile_size", type=int)
     if issubclass(controller, MolecularDensityController):
         cache = parser.add_mutually_exclusive_group()
         cache.add_argument("--density-file", "--read-grid", dest="density_evaluation.density_file", type=input_path)

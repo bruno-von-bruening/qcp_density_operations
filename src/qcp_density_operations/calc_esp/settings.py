@@ -18,7 +18,7 @@ class RangeSeparationSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     switch: Literal["becke"] = "becke"
     radius_bohr: SwitchRadius = 0.2
-    iterations: SwitchIterations = 1
+    iterations: SwitchIterations = 3
     onset_bohr: SwitchOnset = 0.0
     density_order: Literal[0, 2] = 0
 
@@ -40,7 +40,7 @@ class ESPKernelSettings(ESPExecution):
     tile_size: TileSize | None = Field(
         default_factory=lambda data: DEFAULT_FORTRAN_TILE_SIZE if data.get('engine') == 'fortran' else None
     )
-    range_separation: RangeSeparationSettings | None = None
+    range_separation: RangeSeparationSettings | None = RangeSeparationSettings()
 
     @model_validator(mode="after")
     def validate_tiling(self):

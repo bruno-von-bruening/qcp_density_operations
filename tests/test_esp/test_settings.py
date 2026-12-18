@@ -14,9 +14,18 @@ def test_settings_overlay_and_serialization():
     assert options.range_separation.iterations == 1 and original.range_separation.iterations == 3
 
 
+def test_density_esp_defaults_and_opt_out():
+    from qcp_density_operations.calc_esp.esp_job import ESPJob
+
+    expected = {"switch": "becke", "radius_bohr": 0.2, "iterations": 3, "onset_bohr": 0.0, "density_order": 0}
+    assert ESPKernelSettings().range_separation.model_dump() == expected
+    assert ESPJob().kernel_settings().range_separation.model_dump() == expected
+    assert ESPJob(job_targets={"range_separation": None}).kernel_settings().range_separation is None
+
+
 def test_settings_reach_kernel():
     args = ([[0, 0, 0]], [[0.03, 0, 0]], [1.], [2.])
-    options = ESPKernelSettings(engine="numpy", range_separation=RangeSeparationSettings())
+    options = ESPKernelSettings(engine="numpy", range_separation=RangeSeparationSettings(iterations=1))
     actual = esp_rho_calc(*args, settings=options, target_density=[1.])
     t = 0.03 / 0.2
     expected = 2 * t**2 * (3 - 2*t) / 0.03 + 4*np.pi * 0.2**2 * 3/20

@@ -28,8 +28,8 @@ def test_generate_job_template(tmp_path, monkeypatch, job):
     assert not settings["execute"]
 
     if job in ("ESP", "KLD"):
-        assert settings["density_evaluation"]["backend"] == "native"
-        assert settings["density_evaluation"]["batch_size"] == 8192
+        assert settings["density_evaluation"]["engine"] == "fortran"
+        assert settings["density_evaluation"]["tile_size"] == 8192
 
     # The generated surface recipe uses a percentage and can explicitly disable refinement.
     if job == "ISODENS_SURF":
@@ -37,6 +37,24 @@ def test_generate_job_template(tmp_path, monkeypatch, job):
         cli.run([job, "--no-refinement"])
         disabled = yaml.safe_load(Path("ISODENS_SURF.yml").read_text())
         assert disabled["job_targets"]["refinement_tol_perc"] is None
+
+
+@pytest.mark.parametrize("job", ["ISODENS_SURF", "ESP", "KLD"])
+def test_density_engine_and_tile_size_migrate_and_override(tmp_path, monkeypatch, job):
+    monkeypatch.chdir(tmp_path)
+    path = Path(f"{job}.yml")
+    path.write_text(yaml.safe_dump({"job": job, "density_evaluation": {"backend": "native", "batch_size": 17}}))
+    options = cli.load_controller(path).density_evaluation
+    assert options.evaluator_options(2) == {"backend": "native", "batch_size": 17, "max_threads": 2}
+    flags = ["--engine", "gbasis", "--tile-size", "13"] if job == "ISODENS_SURF" else [
+        "--density-engine", "gbasis", "--density-tile-size", "13", "--engine", "fortran", "--tile-size", "19"]
+    cli.run(["-c", str(path), *flags])
+    saved = yaml.safe_load(path.read_text())
+    density = saved["density_evaluation"]
+    assert (density["engine"], density["tile_size"]) == ("gbasis", 13)
+    assert "backend" not in density and "batch_size" not in density
+    if job != "ISODENS_SURF":
+        assert saved["job_execution"]["tile_size"] == 19
 
 
 @pytest.mark.parametrize("job", ["KLD", "ESP", "MUL_ESP"])
@@ -197,7 +215,7 @@ def test_multipole_statistics_follow_mesh_weights(tmp_path, monkeypatch):
     moments = dict(atom_types=[1], atom_coordinates=[[0, 0, 0]], spherical_moments=[{"mon": [1.0]}])
     factor = conversion_factor(Unit.HARTREE, Unit.KJ_MOL)
     maps = []
-    for rule, options, mean, rms in (
+    for rule, options, mean, rmsd in (
         ("triangle_surfaces", {}, 7/12, np.sqrt(7/72)),
         ("explicit", {"weights": [0, 1, 3]}, 5/16, np.sqrt(3)/16),
     ):
@@ -215,7 +233,9 @@ def test_multipole_statistics_follow_mesh_weights(tmp_path, monkeypatch):
         report = load_json_or_yaml("results.yml")
         stats = load_json_or_yaml(report["files"]["statistics"])
         assert stats["mean"] / factor == pytest.approx(mean)
-        assert stats["rms"] / factor == pytest.approx(rms)
+        assert stats["rmsd"] / factor == pytest.approx(rmsd)
+        assert stats["rms"] / factor == pytest.approx(np.hypot(mean, rmsd))
+        assert stats["p95_abs_abv"] / factor == pytest.approx(1 if rule == "triangle_surfaces" else 0.5)
         assert [stats["min"] / factor, stats["max"] / factor] == pytest.approx([0.25, 1.0])
 
     # The maximum occurs at the zero-weight vertex in the second run.
@@ -224,3 +244,17 @@ def test_multipole_statistics_follow_mesh_weights(tmp_path, monkeypatch):
     assert maps[0]["triangles_sha256"] == maps[1]["triangles_sha256"]
     assert maps[0]["scalars"] == maps[1]["scalars"]
     np.testing.assert_allclose(np.asarray(maps[0]["scalars"]) / factor, [1, 0.5, 0.25])
+
+
+@pytest.mark.parametrize("job", ["ISODENS_SURF", "ESP", "MUL_ESP", "KLD"])
+def test_memory_limit_reaches_job_scope(job, monkeypatch, tmp_path):
+    from qcp_global_utils.shell_processes import memory_scope
+
+    # Drive the CLI parser and the actual dispatch path, intercepting only scope creation.
+    monkeypatch.chdir(tmp_path)
+    cli.run([job, "--memory-limit", "512M"])
+    config = cli.load_controller(Path(f"{job}.yml"))
+    calls = []
+    monkeypatch.setattr(memory_scope, "run_in_memory_scope", lambda command, limit: calls.append(limit))
+    cli.execute_job(config)
+    assert calls == ["512M"]

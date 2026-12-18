@@ -44,14 +44,14 @@ def test_saved_grid_reuses_quadrature(tmp_path, monkeypatch):
 
 def test_driver_density_curvature_at_targets():
     driver = ESP_driver(FIXTURES / "water.fchk",
-                        eval_kernel=ESPKernelSettings(range_separation=RangeSeparationSettings()))
+                        eval_kernel=ESPKernelSettings(range_separation=RangeSeparationSettings(iterations=1)))
     targets = np.array([[2.0, 1.0, 0.0], [-1.0, 0.0, 2.0]])
     original = driver.evaluate(targets)
     step = 2e-4
     density = driver.density_at(targets)
     laplacian = sum(driver.density_at(targets + shift) - 2*density + driver.density_at(targets - shift)
                     for shift in step*np.eye(3)) / step**2
-    driver.eval_kernel = ESPKernelSettings(range_separation=RangeSeparationSettings(density_order=2))
+    driver.eval_kernel = ESPKernelSettings(range_separation=RangeSeparationSettings(iterations=1, density_order=2))
     # First smoothstep: integral of u³ (1 - 3u² + 2u³) equals 1/28.
     expected_change = -(2*np.pi/3) * 0.2**4 * laplacian / 28
     np.testing.assert_allclose(driver.evaluate(targets) - original, expected_change,
