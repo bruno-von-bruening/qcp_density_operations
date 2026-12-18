@@ -287,8 +287,10 @@ conda activate qcp_dens
 ```
 
 Run the create command from the repository root. The recipe installs this checkout
-and fetches the pinned QCP dependencies using GitHub SSH access. The build uses
-`gfortran` to compile the ESP library.
+and fetches the pinned QCP dependencies using GitHub SSH access. The recipe
+installs OpenBLAS before pip builds the native libraries. The build requires
+`gfortran` with OpenMP on `PATH` and uses BLAS from the active Conda environment
+when available.
 
 Refresh the dependency pins from the active environment and review the change with
 
