@@ -12,6 +12,7 @@ import yaml
 from qcp_global_utils.convenience.chdir import chdir
 from qcp_global_utils.parser.parser import is_placeholder
 
+from qcp_density_operations import dmp
 from qcp_density_operations.cli_commands import add_version_option, export_environment
 from qcp_density_operations.calc_IsoDensSurf import surface_job
 from qcp_density_operations.calc_esp import esp_job, multipole_job
@@ -20,7 +21,7 @@ from qcp_density_operations.controller.resource_reports import monitor_job
 from qcp_density_operations.eval_KLD import cli as kld
 
 
-JOBS = {"KLD": kld, "ISODENS_SURF": surface_job, "ESP": esp_job, "MUL_ESP": multipole_job}
+JOBS = {"KLD": kld, "DMP": dmp, "ISODENS_SURF": surface_job, "ESP": esp_job, "MUL_ESP": multipole_job}
 
 
 def common_options():

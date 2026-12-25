@@ -26,6 +26,7 @@ qcp_dens -c ISODENS_SURF.yml --wfn water.fchk -o surface.json --execute
 qcp_dens ESP --wfn water.fchk --surf surface.json -o esp.json --execute
 qcp_dens MUL_ESP --mom water.mom --grid surface.json -o multipole-map.json --execute
 qcp_dens KLD --wfn water.fchk --part solution.json --execute
+qcp_dens DMP --wfn water.fchk --part solution.json --max-rank 5 --execute
 qcp_dens EXPORT --in-place -f install/qcp_dens_env.yml
 ```
 
@@ -239,6 +240,25 @@ Timings cover density evaluation on prescribed points with the wavefunction
 already loaded. They depend on the machine and have no pass/fail cutoff.
 To regenerate the pair, run `tests/density_grid/generate_psi4_fixture.py` in
 a Psi4 environment with writable scratch and one BLAS thread.
+
+## Distributed multipoles
+
+`qcp_dens DMP` writes a `DMP.yml` template. Supply the FCHK with `--wfn` and
+the stockholder solution with `--part`. Set `job_targets.grid` to a molecular
+grid recipe or leave it null for the KLD density defaults. Use `--max-rank`
+to select ranks from zero through the requested maximum (default 4, limit 5).
+Run a prepared file with `qcp_dens DMP -c DMP.yml --execute`.
+
+The worker integrates the partitioned electron density and adds each nuclear
+charge to its site's monopole. `RESULTS_DMP.json` contains stage timings in
+seconds and a `distribution` with full symmetric Cartesian Stone moments in
+atomic units, including traces. `--tile-size` bounds the number of grid points
+assigned to all sites at once. The density evaluator has its own
+`--density-engine` and `--density-tile-size` options.
+
+Use `--save-density density.npz` to share samples with KLD. To reuse a
+checkpoint, supply `--density-file density.npz` and the original FCHK for
+verification and nuclear charges. An explicit grid must match the checkpoint.
 
 ## KLD jobs
 
