@@ -30,6 +30,7 @@ JOBS = {
     "ISODENS_SURF": (".calc_IsoDensSurf.surface_job", "Generate a triangulated isodensity surface."),
     "ESP": (".calc_esp.esp_job", "Evaluate electrostatic potential on one or more surfaces."),
     "MUL_ESP": (".calc_esp.multipole_job", "Evaluate the distributed multipole potential on a grid."),
+    "ESP_DIFF": (".calc_esp.comparison_job", "Compare trial potentials with one reference on a shared surface."),
 }
 
 

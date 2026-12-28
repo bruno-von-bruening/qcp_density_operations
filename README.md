@@ -62,6 +62,7 @@ qcp_dens ISODENS_SURF
 qcp_dens -c ISODENS_SURF.yml --wfn water.fchk -o surface.json --execute
 qcp_dens ESP --wfn water.fchk --surf surface.json -o esp.json --execute
 qcp_dens MUL_ESP --mom water.mom --grid surface.json -o multipole-map.json --execute
+qcp_dens ESP_DIFF --grid surface.json --ref esp.json --trial multipole-map.json --execute
 qcp_dens KLD --wfn water.fchk --part solution.json --execute
 qcp_dens DMP --wfn water.fchk --part solution.json --max-rank 5 --execute
 qcp_dens EXPORT --in-place -f install/qcp_dens_env.yml
@@ -75,6 +76,33 @@ default. Use `--tile-size` to set the number of vertices, `--threads` to set
 the OpenMP thread budget, and `--memory-limit` to cap the job's process tree.
 The YAML equivalents are `job_execution.tile_size`, `hardware.threads`, and
 `hardware.memory_limit`.
+
+To share the mesh and evaluate cumulative cutoffs together, run
+`qcp_dens -c series.yml --execute` with the following settings. Each item
+includes ranks zero through `max_rank`. The Fortran worker evaluates each
+rank once per source and expansion center. It numbers the outputs in input
+order, starting at zero. Use `--no-store-map` for statistics alone.
+
+```yaml
+job: MUL_ESP
+job_targets:
+  grid: mesh.npz
+  batch:
+    - {multipoles: water.mom, max_rank: 0}
+    - {multipoles: water.mom, max_rank: 2}
+    - {multipoles: water.mom, max_rank: 5}
+output: {filename: trial, format: npz}
+```
+
+`ESP_DIFF` reads one mesh and reference per call. It verifies the ordered
+vertices, faces, weights and energy units before subtracting the reference
+from each trial. The default `results.yml` contains per-trial statistics,
+timings and any individual errors in input order. Use `--store-map` for
+standalone difference files.
+
+```bash
+qcp_dens ESP_DIFF --grid mesh.npz --ref density.npz --trial trial-0.npz trial-1.npz trial-2.npz --execute
+```
 
 For a single-centre molecular ESP, pass `--expansion-center X Y Z` to `MUL_ESP`
 with coordinates in bohr. For example, `--expansion-center 0 0 0 --ranks max2`

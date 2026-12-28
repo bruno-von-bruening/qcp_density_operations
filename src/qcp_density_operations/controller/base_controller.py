@@ -200,16 +200,17 @@ class MolecularDensityController(density_eval_controller):
 
 
 def add_common_arguments(parser, input_path, controller):
-    execution = controller.model_fields["job_execution"].annotation
-    if issubclass(execution, EngineConfig):
-        engines = get_args(execution.model_fields["engine"].annotation)
+    execution = controller.model_fields.get("job_execution")
+    has_engine = execution is not None and issubclass(execution.annotation, EngineConfig)
+    if has_engine:
+        engines = get_args(execution.annotation.model_fields["engine"].annotation)
         parser.add_argument("--engine", dest="job_execution.engine", choices=engines)
         parser.add_argument("--tile-size", dest="job_execution.tile_size", type=int)
     if issubclass(controller, density_eval_controller):
         parser.add_argument("--wfn", dest="density_evaluation.wave_function", type=input_path, metavar="<fchk_file>")
         engine_flags = ["--density-engine", "--backend"]
         tile_flags = ["--density-tile-size", "--batch-size"]
-        if not issubclass(execution, EngineConfig):
+        if not has_engine:
             engine_flags.append("--engine")
             tile_flags.append("--tile-size")
         parser.add_argument(*engine_flags, dest="density_evaluation.engine", choices=(*get_args(DensityEngine), "native"))

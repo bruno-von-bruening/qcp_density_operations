@@ -21,7 +21,8 @@ def _rank_kernel():
     return kernel
 
 
-def multipole_map(moments, grid, ranks, tile_size):
+def _rank_sums(moments, grid, ranks, tile_size, cutoffs=None):
+    """Snapshot requested cutoffs while the shared buffer stays in atomic units."""
     if not 1 <= tile_size <= np.iinfo(np.int32).max:
         raise ValueError("tile_size must fit a positive 32-bit integer")
     sites_by_rank, _ = moments.which_ranks_evaluate(ranks=ranks)
@@ -47,5 +48,21 @@ def multipole_map(moments, grid, ranks, tile_size):
         origins = np.ascontiguousarray(centers[sites], dtype=np.float64)
         _rank_kernel()(len(points), points, len(sites), origins, rank, len(powers), powers,
                        coefficients, tile_size, values)
-    values *= conversion_factor(Unit.HARTREE, Unit.KJ_MOL)
-    return grid.provide_scalars(values, energy_units="kJ/mol")
+        if cutoffs is not None and rank in cutoffs:
+            snapshot = values * conversion_factor(Unit.HARTREE, Unit.KJ_MOL)
+            yield rank, grid.provide_scalars(snapshot, energy_units="kJ/mol")
+
+    # A single map only needs the final sum, including for sparse rank selections.
+    if cutoffs is None:
+        values *= conversion_factor(Unit.HARTREE, Unit.KJ_MOL)
+        yield rank, grid.provide_scalars(values, energy_units="kJ/mol")
+
+
+def multipole_map(moments, grid, ranks, tile_size):
+    (_, mapped), = _rank_sums(moments, grid, ranks, tile_size)
+    return mapped
+
+
+def cumulative_maps(moments, grid, cutoffs, tile_size):
+    """Evaluate every rank once and emit only the requested cumulative potentials."""
+    yield from _rank_sums(moments, grid, f"max{max(cutoffs)}", tile_size, cutoffs)
