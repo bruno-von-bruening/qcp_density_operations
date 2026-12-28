@@ -1,0 +1,21 @@
+figure:
+  title: Fluoromethane
+  size: [1050, 900]
+  output_size: [1400, 1200]
+view:
+  azimuthal: 104.76
+  elevation: 90
+  distance: 55
+  focalpoint: [0, 0, 0.4]
+  parallel_projection: true
+  parallel_scale: 15
+molecule:
+  show_indices: false
+surface:
+  color_map: viridis
+  opacity: 1.0
+  see_through: NONE
+scalars:
+  colorbar_title: Distance from C (bohr)
+  range: [8, 14]
+  decimal_places: 1
