@@ -166,7 +166,7 @@ def test_surface_invalid_targets(target, invalid):
 def test_surface_multiple_allowed_counts(tmp_path, monkeypatch):
     from qcp_density_operations.density_eval import DensityEvaluator
 
-    # Two disconnected spheres must be reported as two shells of total genus zero.
+    # Two disconnected spheres must be reported as two surfaces of total genus zero.
     def two_spheres(self, points):
         x, y, z = points.T
         return np.exp(-8 * ((np.abs(x) - 1.8)**2 + y**2 + z**2))
@@ -188,7 +188,7 @@ def test_surface_multiple_allowed_counts(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("flag, value, message", [
-    ("--expected-bodies", "2", "expected closed shells 2, found 1"),
+    ("--expected-bodies", "2", "expected 2 closed surfaces, found 1"),
     ("--expected-genus", "1,3", r"expected total genus \[1, 3\], found 0"),
 ])
 def test_surface_job_warns_on_unexpected_topology(tmp_path, monkeypatch, flag, value, message):

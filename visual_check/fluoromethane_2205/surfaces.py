@@ -18,7 +18,7 @@ def generate(level, expected_genus):
         output_name=str(path), report_file=stem + ".yml",
     )
 
-    # Reopen the output, validate closure and count tunnels on the single shell.
+    # Reopen the output, validate closure and count tunnels on the single surface.
     mesh = IsodensitySurface(path)
     measured = mesh.closed_topology()
     if measured != (mesh.meta.num_bodies, mesh.meta.genus) or measured != (num_bodies, genus):
@@ -29,7 +29,7 @@ def generate(level, expected_genus):
     chi = vertices - faces // 2
     entry, = yaml.safe_load(Path(stem + ".yml").read_text())["surfaces"]
     if entry["num_bodies"] != num_bodies or num_bodies != 1:
-        raise ValueError(f"Expected a single closed shell for {path}")
+        raise ValueError(f"Expected a single closed surface for {path}")
     if entry["genus"] != genus or chi != 2 - 2 * genus:
         raise ValueError(f"Genus disagrees between the report, return value and mesh for {path}")
     print(f"{path}  V={vertices}, F={faces}, Euler characteristic={chi}, genus={genus}")

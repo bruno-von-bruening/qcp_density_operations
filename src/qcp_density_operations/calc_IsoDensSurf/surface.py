@@ -15,13 +15,13 @@ ExpectedBodies = BodyCount | Annotated[list[BodyCount], Field(min_length=1)] | N
 ExpectedGenus = Genus | Annotated[list[Genus], Field(min_length=1)] | None
 
 
-def _warn_on_mismatch(level, label, actual, expected):
+def _warn_on_mismatch(level, description, actual, expected):
     if expected is None:
         return
     allowed = (expected,) if isinstance(expected, int) else expected
     if actual not in allowed:
         warnings.warn(
-            f"Isodensity surface at {level:g} e/bohr³: expected {label} {expected}, found {actual}",
+            f"Isodensity surface at {level:g} e/bohr³: expected {description}, found {actual}",
             stacklevel=4,
         )
 
@@ -36,5 +36,6 @@ def validate_topology(surface: TriangulatedSurface, level, expected_bodies, expe
     # Store measurements independently of the allowed counts.
     surface.meta.num_bodies = num_bodies
     surface.meta.genus = genus
-    _warn_on_mismatch(level, "closed shells", num_bodies, expected_bodies)
-    _warn_on_mismatch(level, "total genus", genus, expected_genus)
+    unit = "surface" if expected_bodies == 1 else "surfaces"
+    _warn_on_mismatch(level, f"{expected_bodies} closed {unit}", num_bodies, expected_bodies)
+    _warn_on_mismatch(level, f"total genus {expected_genus}", genus, expected_genus)

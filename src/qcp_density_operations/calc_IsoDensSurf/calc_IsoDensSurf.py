@@ -189,7 +189,7 @@ def IsoDensSurf(
     refinement_levels: Annotated[int, Field(ge=0)] | None = None,
     dev_tolerance: float | None = None, density_options: dict | None = None, report_file="results.json",
 ):
-    """Report each mesh and return the geometry, shell count and total genus of the last mesh."""
+    """Report each mesh and return the geometry, surface count and total genus of the last mesh."""
     tracker = Tracker()
 
     with tracker.timer("Load molecule"):
@@ -255,7 +255,7 @@ def IsoDensSurf(
             }
             results["surfaces"].append(entry)
 
-            print(f"Isodensity {isod:g} e/bohr³, closed shells {num_bodies}, total genus {genus}")
+            print(f"Isodensity {isod:g} e/bohr³, closed surfaces {num_bodies}, total genus {genus}")
             print(f"Origin is {np.array(real_verts_coor).mean(axis=0)}")
 
             if do_plot:

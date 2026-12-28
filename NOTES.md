@@ -69,7 +69,7 @@ neutral energy was −139.650583715509 hartree (database −139.650583715319).
 Small numerical differences may shift the last digits or the mesh counts.
 
 The surface script starts at 0.8 bohr with three subdivisions and requests
-one connected shell with `expected_genus=3` at 1e-9 and `expected_genus=0`
+one connected surface with `expected_genus=3` at 1e-9 and `expected_genus=0`
 at 1e-8. The Python tolerance `1e-4` corresponds to CLI option
 `--refinement-tol-perc 0.01`. Both calculations should meet the expected
 counts without a topology warning and write a mesh
@@ -77,7 +77,7 @@ counts without a topology warning and write a mesh
 checks closure and the component count, and compares the returned genus
 with `surfaces[0].genus` in the report and the Euler characteristic. The
 standalone mesh also stores `meta.genus` and `meta.num_bodies`. For one closed oriented
-triangulated shell, `E = 3F/2`, `χ = V − F/2` and `g = 1 − χ/2`.
+triangulated surface, `E = 3F/2`, `χ = V − F/2` and `g = 1 − χ/2`.
 
 ### Why the density crosses the level three times
 

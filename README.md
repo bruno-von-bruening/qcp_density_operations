@@ -73,7 +73,7 @@ error it writes elapsed time, CPU load and sampled resident memory to
 ```yaml
 job: ISODENS_SURF
 job_targets:
-  expected_bodies: 1  # Expect one connected shell.
+  expected_bodies: 1  # Expect one connected surface.
   expected_genus: null  # Accept any total genus.
   iso_density: 0.001
   grid_spacing: 0.2
@@ -105,14 +105,14 @@ The starting spacing doubles the final spacing as many times as fit under
 Set `cube_subdivision_levels: 0` for a uniform grid.
 The job keeps starting lattice densities and refinement samples in memory.
 Before writing a mesh, the job verifies edge closure, triangle orientation and
-the number of connected shells. By default the worker expects one shell.
-A torus counts as one closed shell of genus 1. The worker checks the number
-of shells and their total genus independently. Each target accepts a single
+the number of connected surfaces. By default the worker expects one surface.
+A torus counts as one closed surface of genus 1. The worker checks the number
+of surfaces and their total genus independently. Each target accepts a single
 integer, a list of allowed values, or `null` to skip that restriction.
 
 ```yaml
 job_targets:
-  expected_bodies: [1, 2]  # Allow one or two closed shells.
+  expected_bodies: [1, 2]  # Allow one or two closed surfaces.
   expected_genus: [0, 3]  # Allow total genus zero or three.
 ```
 
@@ -124,7 +124,7 @@ A nonzero genus by itself is quiet. Open or inconsistently oriented meshes
 still fail validation.
  Each entry in `results.yml` under
 `surfaces` and each mesh's JSON `meta` contains `num_vertices`, `num_faces`,
-`num_bodies` and `genus`. The genus is the sum over all shells, including zero
+`num_bodies` and `genus`. The genus is the sum over all surfaces, including zero
 for a collection of spheres. Tracker timings are in `wall_seconds`.
 
 Python calls to `IsoDensSurf` return a `SurfaceResult` named tuple for the last mesh.

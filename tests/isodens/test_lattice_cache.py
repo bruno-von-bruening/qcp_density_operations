@@ -75,7 +75,7 @@ def test_cache_rejects_mismatched_metadata(tmp_path, field):
 
 @pytest.mark.filterwarnings("error")
 def test_toroidal_isodensity_surface():
-    # A smooth ring has one closed shell and a through-hole at this density.
+    # A smooth ring has one closed surface and a through-hole at this density.
     axis = np.linspace(-3.5, 3.5, 36)
     x, y, z = np.meshgrid(axis, axis, axis, indexing="ij")
     density = np.exp(-8 * ((np.hypot(x, y) - 2)**2 + z**2))
@@ -96,7 +96,7 @@ def test_toroidal_isodensity_surface():
 @pytest.mark.filterwarnings("error")
 @pytest.mark.parametrize("bodies", [1, 2])
 def test_spherical_shells_do_not_warn(bodies):
-    # Disconnected genus-zero shells are valid when the requested count matches.
+    # Disconnected genus-zero surfaces are valid when the requested count matches.
     axis = np.linspace(-3.5, 3.5, 36)
     x, y, z = np.meshgrid(axis, axis, axis, indexing="ij")
     dx = np.abs(x) - 1.8 if bodies == 2 else x
@@ -105,7 +105,7 @@ def test_spherical_shells_do_not_warn(bodies):
     mesh = iso_core(density, bounds, 0.2, 0.01, evaluate=None, stride=1, expected_bodies=None)
     assert (mesh.meta.num_bodies, mesh.meta.genus) == (bodies, 0)
     if bodies == 2:
-        with pytest.warns(UserWarning, match="expected closed shells 1, found 2"):
+        with pytest.warns(UserWarning, match="expected 1 closed surface, found 2"):
             iso_core(density, bounds, 0.2, 0.01, evaluate=None, stride=1)
 
 

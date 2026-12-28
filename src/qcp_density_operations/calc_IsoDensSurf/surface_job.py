@@ -61,10 +61,10 @@ def _parse_counts(value):
 def add_arguments(parser, input_path):
     parser.add_argument("--expected-bodies", "--bodies", dest="job_targets.expected_bodies",
                         type=_parse_counts, metavar="N[,N...]|any",
-                        help="Expected numbers of closed shells (default 1).")
+                        help="Expected numbers of closed surfaces (default 1).")
     parser.add_argument("--expected-genus", dest="job_targets.expected_genus",
                         type=_parse_counts, metavar="N[,N...]|any",
-                        help="Expected total genus across all shells (default any).")
+                        help="Expected total genus across all surfaces (default any).")
     parser.add_argument("--iso-density", dest="job_targets.iso_density", type=float)
     parser.add_argument("--grid-spacing", dest="job_targets.grid_spacing", type=float)
     refinement = parser.add_mutually_exclusive_group()
