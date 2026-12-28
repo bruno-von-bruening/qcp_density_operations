@@ -333,6 +333,17 @@ verification and nuclear charges. An explicit grid must match the checkpoint.
 
 ## KLD jobs
 
+The default Fortran kernel evaluates signed BS-ISA Gaussian expansions directly.
+It accumulates the promolecular density, stockholder fractions and local KLDs
+in the same pass. Negative coefficients are kept. Each summed atomic shape must
+be nonnegative, and the total must be positive wherever the reference is positive.
+
+Equal exponents on the same site are combined first. When a sum nearly cancels,
+the kernel rechecks it in extended precision. In the far tail a common scale
+keeps the signed terms representable and cancels in the stockholder fractions.
+The radial calculation uses the same signed expansion. Signed fits with
+nonquadratic exponents keep the general evaluator. No job input changes are needed.
+
 Set the molecular quadrature under `job_targets.grid` in the job YAML. For example:
 
 ```yaml

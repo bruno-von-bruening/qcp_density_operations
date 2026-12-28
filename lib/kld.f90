@@ -75,7 +75,7 @@ function kld_sites_omp(n, sites, threads, terms, fractions, totals) result(statu
 end function
 
 ! Compute the fitted density once per point and immediately accumulate its KLD.
-! Each tile belongs to one atom; retain its assigned density for spherical averaging.
+! Each tile belongs to one atom. Retain its assigned density for spherical averaging.
 function kld_gaussian_tile(n, ns, nt, threads, points, centers, offsets, scales, amplitudes, &
                           log_amplitudes, rho, weights, owner, retained, locals, global, trial_integral) &
                           result(status) bind(C)
@@ -89,6 +89,8 @@ function kld_gaussian_tile(n, ns, nt, threads, points, centers, offsets, scales,
     real(c_double), intent(out) :: retained(n), locals(ns), global, trial_integral
     integer(c_int) :: status
     integer :: i, j, k, squares
+    real(c_double) :: largest
+    logical :: signed_fit
     real(c_double) :: r2(ns), shapes(ns), factor, value, total, previous_scale
     real(c_double) :: log_trial, shift, contribution, denominator
 
@@ -96,8 +98,10 @@ function kld_gaussian_tile(n, ns, nt, threads, points, centers, offsets, scales,
     global = 0
     locals = 0
     trial_integral = 0
+    signed_fit = any(amplitudes < 0)
     !$omp parallel do schedule(static) num_threads(threads) if(threads > 1) &
-    !$omp private(j,k,squares,r2,shapes,factor,value,total,previous_scale,log_trial,shift,contribution,denominator) &
+    !$omp private(j,k,squares,r2,shapes,factor,value,total,previous_scale,largest) &
+    !$omp private(log_trial,shift,contribution,denominator) &
     !$omp reduction(+:global,locals,trial_integral) reduction(max:status)
     do i = 1, n
         retained(i) = 0
@@ -108,6 +112,7 @@ function kld_gaussian_tile(n, ns, nt, threads, points, centers, offsets, scales,
         do j = 1, ns
             r2(j) = sum((points(:,i)-centers(:,j))**2)
             shapes(j) = 0
+            largest = 0
             previous_scale = -1
             squares = 0
             factor = 0
@@ -123,11 +128,20 @@ function kld_gaussian_tile(n, ns, nt, threads, points, centers, offsets, scales,
                 previous_scale = scales(k)
                 value = amplitudes(k) * factor
                 if (factor < tiny(factor) .and. log_amplitudes(k) > 0) then
-                    value = exp(log_amplitudes(k) - scales(k) * r2(j))
+                    value = sign(exp(log_amplitudes(k) - scales(k) * r2(j)), amplitudes(k))
                 end if
                 shapes(j) = shapes(j) + value
+                largest = max(largest, abs(value))
             end do
+            ! Check cancellation before interpreting a tiny residual as a negative site.
+            if (signed_fit .and. largest > 0 .and. shapes(j) <= sqrt(epsilon(value)) * largest) then
+                shapes(j) = precise_shape(j, r2(j), 0.0_c_double)
+            end if
         end do
+        if (signed_fit .and. any(shapes < 0)) then
+            status = max(status, 3_c_int)
+            cycle
+        end if
         total = sum(shapes)
         trial_integral = trial_integral + weights(i) * total
         if (rho(i) == 0) cycle
@@ -144,16 +158,27 @@ function kld_gaussian_tile(n, ns, nt, threads, points, centers, offsets, scales,
                 end do
             end do
             if (shift == -huge(shift)) then
-                status = 2
+                status = max(status, 2_c_int)
                 cycle
             end if
             do j = 1, ns
-                shapes(j) = 0
-                do k = offsets(j)+1, offsets(j+1)
-                    shapes(j) = shapes(j) + exp((log_amplitudes(k) - scales(k)*r2(j)) - shift)
-                end do
+                if (signed_fit) then
+                    shapes(j) = precise_shape(j, r2(j), shift)
+                else
+                    shapes(j) = 0
+                    do k = offsets(j)+1, offsets(j+1)
+                        shapes(j) = shapes(j) + exp((log_amplitudes(k) - scales(k)*r2(j)) - shift)
+                    end do
+                end if
             end do
             denominator = sum(shapes)
+            if (any(shapes < 0)) then
+                status = max(status, 3_c_int)
+                cycle
+            else if (denominator <= 0) then
+                status = max(status, 2_c_int)
+                cycle
+            end if
             log_trial = shift + log(denominator)
         end if
         contribution = weights(i) * (rho(i) * (log(rho(i)) - log_trial))
@@ -164,4 +189,24 @@ function kld_gaussian_tile(n, ns, nt, threads, points, centers, offsets, scales,
         if (owner > 0) retained(i) = rho(i) * (shapes(owner)/denominator)
     end do
     !$omp end parallel do
+
+contains
+
+    ! Re-evaluate only ill-conditioned sums and underflowed tails. A common shift
+    ! cancels in the fractions and is restored once in the molecular logarithm.
+    pure function precise_shape(site, distance2, common_shift) result(shape)
+        integer, parameter :: wide = selected_real_kind(18)
+        integer, intent(in) :: site
+        real(c_double), intent(in) :: distance2, common_shift
+        real(c_double) :: shape
+        real(wide) :: subtotal, exponent
+        integer :: term
+
+        subtotal = 0
+        do term = offsets(site)+1, offsets(site+1)
+            exponent = -real(scales(term), wide) * distance2 - common_shift
+            subtotal = subtotal + amplitudes(term) * exp(exponent)
+        end do
+        shape = real(subtotal, c_double)
+    end function
 end function

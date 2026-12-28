@@ -1,20 +1,47 @@
-"""Evaluate positive stockholder expansions, including their floating-point tails."""
+"""Evaluate stockholder expansions, including signed BS-ISA fits and their tails."""
+from collections import defaultdict
+from math import fsum
+
 import numpy as np
 from qcp_objects.objects.basis import radial_atomic_basis
 
 
 class GaussianSite:
     def __init__(self, basis):
-        # Flatten contractions while retaining the coefficient of each primitive.
-        terms = [(np.log(c) + np.log(norm), scale, order)
-                 for c, norms, scales, orders in zip(basis.coefficients, basis.normalizations,
-                                                       basis.exponent_scales, basis.exponent_orders)
-                 for norm, scale, order in zip(norms, scales, orders) if c and norm]
-        self.terms = terms
+        # Flatten contractions. Keep the signed amplitude separate from its log magnitude.
+        primitives = [(c, norm, scale, order)
+                      for c, norms, scales, orders in zip(basis.coefficients, basis.normalizations,
+                                                         basis.exponent_scales, basis.exponent_orders)
+                      for norm, scale, order in zip(norms, scales, orders) if c and norm]
+        self.signed = any(c < 0 for c, *_ in primitives)
+        if self.signed:
+            # Merge identical exponents before evaluation so exact cancellation cannot hide a slower tail.
+            groups = defaultdict(list)
+            for c, norm, scale, order in primitives:
+                groups[scale, order].append(c * norm)
+            primitives = [(fsum(values), 1., scale, order) for (scale, order), values in groups.items()]
+        self.terms = [(np.log(abs(c)) + np.log(norm), scale, order, c * norm)
+                      for c, norm, scale, order in primitives if c]
+
+    def _signed_values(self, r2, logarithmic):
+        # Factor out the slowest decay before adding signed terms. This also covers radial KLD.
+        r2 = np.asarray(r2, dtype=np.longdouble)
+        slowest = min((scale for _, scale, _, _ in self.terms), default=0.)
+        result = np.zeros_like(r2)
+        for _, scale, _, amplitude in self.terms:
+            result += amplitude * np.exp(-(np.longdouble(scale) - slowest) * r2)
+        if np.any(result < 0):
+            raise ValueError("Stockholder shape functions must be non-negative.")
+        if logarithmic:
+            with np.errstate(divide="ignore"):
+                return np.asarray(np.log(result) - slowest * r2, dtype=float)
+        return np.asarray(result * np.exp(-slowest * r2), dtype=float)
 
     def values(self, r2, *, logarithmic=False):
+        if self.signed:
+            return self._signed_values(r2, logarithmic)
         result = np.full_like(r2, -np.inf if logarithmic else 0.0)
-        for log_amplitude, scale, order in self.terms:
+        for log_amplitude, scale, order, _ in self.terms:
             power = r2 if order == 2 else np.power(r2, order / 2)
             exponent = log_amplitude - scale * power
             if logarithmic:
@@ -31,13 +58,14 @@ class GaussianFit:
 
         self.quadratic = None
         if all(order == 2 and abs(log_amp) < 700 for site in self.sites
-               for log_amp, _, order in site.terms):
+               for log_amp, _, order, _ in site.terms):
             # Adjacent doubled exponents can share one exponential via squaring.
             terms = [term for site in self.sites for term in sorted(site.terms, key=lambda t: t[1])]
             offsets = np.cumsum([0] + [len(site.terms) for site in self.sites], dtype=np.int32)
             scales = np.array([t[1] for t in terms], dtype=float)
             logs = np.array([t[0] for t in terms], dtype=float)
-            self.quadratic = offsets, scales, np.exp(logs), logs
+            amplitudes = np.array([t[3] for t in terms], dtype=float)
+            self.quadratic = offsets, scales, amplitudes, logs
 
     @classmethod
     def from_partition(cls, part):
@@ -47,7 +75,8 @@ class GaussianFit:
             return None
         for basis in part.basis_expansions:
             if (type(basis) is not radial_atomic_basis or basis.coefficients is None
-                    or any(c < 0 for c in basis.coefficients)
+                    or (any(c < 0 for c in basis.coefficients) and
+                        any(order != 2 for group in basis.exponent_orders for order in group))
                     or any(v < 0 for group in (*basis.normalizations, *basis.exponent_scales)
                            for v in group)):
                 return None

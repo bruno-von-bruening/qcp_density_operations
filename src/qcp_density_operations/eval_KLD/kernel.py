@@ -79,4 +79,6 @@ def gaussian_tile(points, reference, weights, owner, retained, centers, quadrati
         raise ValueError("Reference and trial densities must be non-negative.")
     if status == 2:
         raise ValueError("Trial density must be nonzero where reference density is positive.")
+    if status == 3:
+        raise ValueError("Stockholder shape functions must be non-negative.")
     return total[0], locals_, trial[0]
