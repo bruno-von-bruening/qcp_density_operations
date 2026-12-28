@@ -66,12 +66,13 @@ def test_molecular_mesh_matches_skimage(molecular_lattices, subdivide, tmp_path,
     monkeypatch.setattr(DensityEvaluator, "evaluate", counted)
     monkeypatch.chdir(tmp_path)
     actual = IsoDensSurf(filename, grid_spacing=spacing, iso_dens=TARGET, drop=False)
+    assert (actual.num_bodies, actual.genus) == (1, 0)
     if subdivide:
         assert sum(batches) < fine.size
     else:
         assert sum(batches) == coarse.size
     vertices, faces, _, _ = marching_cubes(reference - TARGET, 0, allow_degenerate=False)
-    assert_same_mesh(*actual, bounds[0] + spacing * vertices.astype(float), faces)
+    assert_same_mesh(actual.vertices, actual.faces, bounds[0] + spacing * vertices.astype(float), faces)
 
 
 def test_optimized_molecular_mesh_matches_uniform(molecular_lattices):
@@ -79,5 +80,6 @@ def test_optimized_molecular_mesh_matches_uniform(molecular_lattices):
     tolerance = 1e-4
     surface = iso_core(coarse, bounds, FINAL_SPACING, TARGET, evaluate, STRIDE, dev_tolerance=tolerance)
     uniform = iso_core(fine, bounds, FINAL_SPACING, TARGET, evaluate, 1, dev_tolerance=tolerance)
+    assert surface.meta.genus == uniform.meta.genus
     assert_same_mesh(surface.vertices, surface.faces, uniform.vertices, uniform.faces)
     assert np.max(np.abs(evaluate(surface.vertices) - TARGET)) <= TARGET * tolerance

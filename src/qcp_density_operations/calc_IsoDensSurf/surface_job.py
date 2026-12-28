@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from qcp_density_operations.controller.base_controller import density_eval_controller
 
 from .lattice import DEFAULT_MAX_COARSE_SPACING
+from .surface import ExpectedBodies, ExpectedGenus
 
 
 DESCRIPTION = "Generate a triangulated isodensity surface."
@@ -14,7 +15,8 @@ DESCRIPTION = "Generate a triangulated isodensity surface."
 
 class SurfaceTargets(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    bodies: int = Field(1, ge=1, strict=True)
+    expected_bodies: ExpectedBodies = 1
+    expected_genus: ExpectedGenus = None
     iso_density: float = Field(0.001, gt=0, allow_inf_nan=False)
     grid_spacing: float = Field(0.1, gt=0, allow_inf_nan=False)
     refinement_tol_perc: float | None = Field(
@@ -39,6 +41,7 @@ class SurfaceExecution(BaseModel):
 
 
 class SurfaceJob(density_eval_controller):
+    legacy_fields = {**density_eval_controller.legacy_fields, "job_targets.bodies": "job_targets.expected_bodies"}
     job: Literal["ISODENS_SURF"] = "ISODENS_SURF"
     job_targets: SurfaceTargets = SurfaceTargets()
     job_execution: SurfaceExecution = SurfaceExecution()
@@ -48,8 +51,20 @@ class SurfaceJob(density_eval_controller):
 CONTROLLER = SurfaceJob
 
 
+def _parse_counts(value):
+    if value.lower() == "any":
+        return None
+    counts = [int(item) for item in value.split(",")]
+    return counts[0] if len(counts) == 1 else counts
+
+
 def add_arguments(parser, input_path):
-    parser.add_argument("--bodies", dest="job_targets.bodies", type=int)
+    parser.add_argument("--expected-bodies", "--bodies", dest="job_targets.expected_bodies",
+                        type=_parse_counts, metavar="N[,N...]|any",
+                        help="Expected numbers of closed shells (default 1).")
+    parser.add_argument("--expected-genus", dest="job_targets.expected_genus",
+                        type=_parse_counts, metavar="N[,N...]|any",
+                        help="Expected total genus across all shells (default any).")
     parser.add_argument("--iso-density", dest="job_targets.iso_density", type=float)
     parser.add_argument("--grid-spacing", dest="job_targets.grid_spacing", type=float)
     refinement = parser.add_mutually_exclusive_group()
@@ -71,7 +86,8 @@ def execute(config):
     # The edge solver takes a fraction of the target isodensity.
     percent = targets.refinement_tol_perc
     IsoDensSurf(
-        config.source_file, iso_dens=[targets.iso_density], bodies=targets.bodies,
+        config.source_file, iso_dens=[targets.iso_density],
+        expected_bodies=targets.expected_bodies, expected_genus=targets.expected_genus,
         grid_spacing=[targets.grid_spacing], output_name=config.output_file,
         refinement_levels=execution.cube_subdivision_levels,
         max_coarse_spacing=execution.max_coarse_spacing, max_box_expansions=execution.max_box_expansions,

@@ -1,7 +1,7 @@
 import json
 import os
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 import numpy as np
 import yaml
@@ -19,7 +19,7 @@ from qcp_density_operations.util.environment import my_list_float
 
 from .lattice import DEFAULT_MAX_COARSE_SPACING, generate_grid, get_space_margins, prepare_lattice
 from qcp_objects.objects.grids import IsodensitySurface
-from .surface import TriangulatedSurface
+from .surface import ExpectedBodies, ExpectedGenus, TriangulatedSurface, validate_topology
 from .refinement import iso_core_adaptive
 
 def marching_cubes(rho_mesh, iso_dens):
@@ -96,19 +96,24 @@ def check_surface_bounds(vertices, bounds, spacing):
         raise ValueError(f"Surface touches or exceeds grid limits {bounds}")
 
 
-def iso_core(density, bounds, spacing, level, evaluate, stride, samples=None, dev_tolerance=None, *, bodies=1,
-             cache_new_samples=True):
+class SurfaceResult(NamedTuple):
+    """Geometry and topology of the last validated isodensity surface."""
+
+    vertices: np.ndarray
+    faces: np.ndarray
+    num_bodies: int
+    genus: int
+
+
+def iso_core(density, bounds, spacing, level, evaluate, stride, samples=None, dev_tolerance=None, *,
+             expected_bodies=1, expected_genus=None, cache_new_samples=True):
     if stride > 1 or dev_tolerance is not None:
         surface = iso_core_adaptive(evaluate, density, samples, bounds[0], spacing, stride, level,
                                     dev_tolerance=dev_tolerance, cache_new_samples=cache_new_samples)
     else:
         surface = iso_core_legacy(density, bounds, level)
     check_surface_bounds(surface.vertices, bounds, spacing)
-    if not surface.check_if_closed(bodies=bodies):
-        raise ValueError(
-            f"Invalid isodensity surface at {level}: expected {bodies} closed "
-            "genus-zero bodies with consistent triangle orientation and count"
-        )
+    validate_topology(surface, level, expected_bodies, expected_genus)
     return surface
 
 
@@ -178,12 +183,13 @@ def get_margin(iso_densities):
 def IsoDensSurf(
     fchk_file: pdtc_file, grid_spacing:my_list_float|None=None, iso_dens:my_list_float|None=[0.001],
     do_plot=False, faces=None, drop=True, output_name=None, test=False, *, density_cache: Path | None = None,
-    bodies: Annotated[int, Field(strict=True, ge=1)] = 1,
+    expected_bodies: ExpectedBodies = 1, expected_genus: ExpectedGenus = None,
     max_coarse_spacing: float = DEFAULT_MAX_COARSE_SPACING,
     max_box_expansions: Annotated[int, Field(ge=0)] = 16,
     refinement_levels: Annotated[int, Field(ge=0)] | None = None,
     dev_tolerance: float | None = None, density_options: dict | None = None, report_file="results.json",
 ):
+    """Report each mesh and return the geometry, shell count and total genus of the last mesh."""
     tracker = Tracker()
 
     with tracker.timer("Load molecule"):
@@ -232,17 +238,24 @@ def IsoDensSurf(
             results['spacings'].append(grid_dens)
 
             with tracker.timer(f"Marching cubes (spacing={grid_dens}, iso_density={isod})"):
-                surface = iso_core(lattice.values, dims, grid_dens, isod, evaluate, stride, lattice.samples,
-                                   dev_tolerance, bodies=bodies, cache_new_samples=target_index + 1 < len(iso_densities))
+                surface = iso_core(
+                    lattice.values, dims, grid_dens, isod, evaluate, stride, lattice.samples,
+                    dev_tolerance, expected_bodies=expected_bodies, expected_genus=expected_genus,
+                    cache_new_samples=target_index + 1 < len(iso_densities),
+                )
+
+            # Store the same topology in the report and the standalone mesh.
             real_verts_coor, faces = surface.vertices, surface.faces
+            num_bodies, genus = surface.meta.num_bodies, surface.meta.genus
             entry = {
                 "iso_density": isod,
                 "grid_spacing_bohr": grid_dens,
                 "cube_subdivision_levels": lattice.levels,
-                "num_vertices": len(real_verts_coor),
+                **surface.meta.model_dump(exclude={"iso_density_value"}),
             }
             results["surfaces"].append(entry)
 
+            print(f"Isodensity {isod:g} e/bohr³, closed shells {num_bodies}, total genus {genus}")
             print(f"Origin is {np.array(real_verts_coor).mean(axis=0)}")
 
             if do_plot:
@@ -272,7 +285,7 @@ def IsoDensSurf(
                     name = str(base.with_name(f"{stem}_gs{grid_dens}_iso{isod}{suffix}"))
                 # Sample the completed contour in vertex order and store it once with its mesh.
                 contour = IsodensitySurface(vertices=surface.vertices, faces=surface.faces,
-                                            length_units=surface.length_units, iso_density_value=isod,
+                                            length_units=surface.length_units, meta=surface.meta,
                                             values=evaluate(surface.vertices))
                 filename = drop_file(name, contour.model_dump())
                 entry["file"] = os.path.relpath(filename, Path(report_file).parent)
@@ -287,4 +300,4 @@ def IsoDensSurf(
         period.print()
     print(f"Took {tracker.info_dic()['elapsed_time']:.4f} seconds")
 
-    return real_verts_coor, faces
+    return SurfaceResult(real_verts_coor, faces, num_bodies, genus)

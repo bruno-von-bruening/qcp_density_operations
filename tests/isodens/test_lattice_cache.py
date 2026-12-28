@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from shutil import copyfile
 
@@ -9,7 +10,7 @@ from gbasis.wrappers import from_iodata
 from iodata import load_one
 
 from qcp_density_operations.calc_IsoDensSurf.calc_IsoDensSurf import (
-    IsoDensSurf, do_marching_cubes, generate_grid, iso_core_legacy,
+    IsoDensSurf, do_marching_cubes, generate_grid, iso_core, iso_core_legacy,
 )
 from qcp_density_operations.calc_IsoDensSurf.lattice_cache import LatticeDensity, lattice_density
 from qcp_density_operations.density_eval import DensityEvaluator
@@ -24,7 +25,8 @@ def test_h2_uniform_surface_reload(tmp_path, monkeypatch):
     reference = evaluate_density(molecule.one_rdms["scf"], from_iodata(molecule), grid)
     expected = do_marching_cubes(reference, mesh, bounds, 0.001, 0.5)
     options = dict(grid_spacing=0.5, iso_dens=0.001, drop=False, density_cache=tmp_path / "cache")
-    vertices, faces = IsoDensSurf(str(fchk), **options)
+    vertices, faces, num_bodies, genus = IsoDensSurf(str(fchk), **options)
+    assert (num_bodies, genus) == (1, 0)
     saved, = (tmp_path / "cache").glob("*.npz")
     with np.load(saved, allow_pickle=False) as archive:
         np.testing.assert_allclose(archive["density"], reference, atol=1e-14)
@@ -35,7 +37,10 @@ def test_h2_uniform_surface_reload(tmp_path, monkeypatch):
         raise AssertionError("Reload should use the stored density values")
 
     monkeypatch.setattr(DensityEvaluator, "__init__", unexpected_evaluation)
-    reloaded, triangles = IsoDensSurf(str(fchk), **options)
+    reloaded, triangles, num_bodies, genus = IsoDensSurf(str(fchk), **options)
+    entry, = json.loads(Path("results.json").read_text())["surfaces"]
+    assert genus == entry["genus"] == 0
+    assert num_bodies == entry["num_bodies"] == 1
     np.testing.assert_array_equal(reloaded, vertices)
     np.testing.assert_array_equal(triangles, faces)
 
@@ -66,6 +71,42 @@ def test_cache_rejects_mismatched_metadata(tmp_path, field):
     np.savez(saved, **data)
     with pytest.raises(ValueError, match="do not match"):
         lattice_density(tmp_path, "a", mesh, points, evaluate)
+
+
+@pytest.mark.filterwarnings("error")
+def test_toroidal_isodensity_surface():
+    # A smooth ring has one closed shell and a through-hole at this density.
+    axis = np.linspace(-3.5, 3.5, 36)
+    x, y, z = np.meshgrid(axis, axis, axis, indexing="ij")
+    density = np.exp(-8 * ((np.hypot(x, y) - 2)**2 + z**2))
+    bounds = np.array([[axis[0]] * 3, [axis[-1]] * 3])
+
+    # Nonzero genus alone is not a warning.
+    mesh = iso_core(density, bounds, 0.2, 0.01, evaluate=None, stride=1)
+    assert (mesh.meta.num_bodies, mesh.meta.genus) == (1, 1)
+    assert mesh.check_if_closed(bodies=1)
+    assert not mesh.check_if_closed(bodies=2)
+
+    # Genus zero is an explicit requirement, distinct from an unrestricted target.
+    with pytest.warns(UserWarning, match="expected total genus 0, found 1"):
+        iso_core(density, bounds, 0.2, 0.01, evaluate=None, stride=1, expected_genus=0)
+    iso_core(density, bounds, 0.2, 0.01, evaluate=None, stride=1, expected_genus=[0, 1])
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("bodies", [1, 2])
+def test_spherical_shells_do_not_warn(bodies):
+    # Disconnected genus-zero shells are valid when the requested count matches.
+    axis = np.linspace(-3.5, 3.5, 36)
+    x, y, z = np.meshgrid(axis, axis, axis, indexing="ij")
+    dx = np.abs(x) - 1.8 if bodies == 2 else x
+    density = np.exp(-8 * (dx**2 + y**2 + z**2))
+    bounds = np.array([[axis[0]] * 3, [axis[-1]] * 3])
+    mesh = iso_core(density, bounds, 0.2, 0.01, evaluate=None, stride=1, expected_bodies=None)
+    assert (mesh.meta.num_bodies, mesh.meta.genus) == (bodies, 0)
+    if bodies == 2:
+        with pytest.warns(UserWarning, match="expected closed shells 1, found 2"):
+            iso_core(density, bounds, 0.2, 0.01, evaluate=None, stride=1)
 
 
 def test_surface_closure():

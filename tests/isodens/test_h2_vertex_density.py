@@ -33,8 +33,10 @@ def test_h2_vertex_density_convergence(tmp_path, monkeypatch):
     original_rows, pruned_rows = [], []
     for level in range(5):
         spacing = 0.8 / 2**level  # Keep the starting grid fixed across runs.
-        vertices, faces = IsoDensSurf(str(fchk), grid_spacing=spacing, iso_dens=target,
-                                      refinement_levels=level, drop=False)
+        vertices, faces, num_bodies, genus = IsoDensSurf(
+            str(fchk), grid_spacing=spacing, iso_dens=target, refinement_levels=level, drop=False,
+        )
+        assert (num_bodies, genus) == (1, 0)
         pruned_vertices, pruned_faces = prune_surface(vertices, faces, evaluate, target,
                                                      max_edge_length=spacing / 2,
                                                      density_tolerance=tolerance)

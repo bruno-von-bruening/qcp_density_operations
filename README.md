@@ -73,7 +73,8 @@ error it writes elapsed time, CPU load and sampled resident memory to
 ```yaml
 job: ISODENS_SURF
 job_targets:
-  bodies: 1
+  expected_bodies: 1  # Expect one connected shell.
+  expected_genus: null  # Accept any total genus.
   iso_density: 0.001
   grid_spacing: 0.2
   refinement_tol_perc: 0.01
@@ -103,10 +104,38 @@ The starting spacing doubles the final spacing as many times as fit under
 `max_coarse_spacing` and strictly below the shortest padded box dimension.
 Set `cube_subdivision_levels: 0` for a uniform grid.
 The job keeps starting lattice densities and refinement samples in memory.
-Before writing a mesh, the job verifies edge closure and orientation, the expected
-number of closed bodies (`job_targets.bodies`, default 1), and the triangle count
-for genus-zero bodies. A failed check stops the calculation. Each surface entry in
-`results.yml` gives the vertex count. Tracker timings are in `wall_seconds`.
+Before writing a mesh, the job verifies edge closure, triangle orientation and
+the number of connected shells. By default the worker expects one shell.
+A torus counts as one closed shell of genus 1. The worker checks the number
+of shells and their total genus independently. Each target accepts a single
+integer, a list of allowed values, or `null` to skip that restriction.
+
+```yaml
+job_targets:
+  expected_bodies: [1, 2]  # Allow one or two closed shells.
+  expected_genus: [0, 3]  # Allow total genus zero or three.
+```
+
+The same options work in Python with lists, tuples or `None`. On the CLI use
+`--expected-bodies 1,2 --expected-genus 0,3` or `any` for an unrestricted target.
+Older templates with `bodies` and the CLI option `--bodies` still work.
+A mismatch emits a warning and the worker saves the measured topology.
+A nonzero genus by itself is quiet. Open or inconsistently oriented meshes
+still fail validation.
+ Each entry in `results.yml` under
+`surfaces` and each mesh's JSON `meta` contains `num_vertices`, `num_faces`,
+`num_bodies` and `genus`. The genus is the sum over all shells, including zero
+for a collection of spheres. Tracker timings are in `wall_seconds`.
+
+Python calls to `IsoDensSurf` return a `SurfaceResult` named tuple for the last mesh.
+
+```python
+vertices, faces, num_bodies, genus = IsoDensSurf("water.fchk")
+```
+
+The lower-level `iso_core` returns the mesh with `meta.num_bodies` and `meta.genus`.
+For multiple levels, read the individual entries in the report (`results.json`
+by default in Python).
 
 Fortran ESP processes 32 surface vertices per tile by default. Generated ESP
 configs use `job_execution.tile_size: auto` to select this default for Fortran.

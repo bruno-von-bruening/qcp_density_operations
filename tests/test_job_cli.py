@@ -34,6 +34,9 @@ def test_generate_job_template(tmp_path, monkeypatch, job):
     # The generated surface recipe uses a percentage and can explicitly disable refinement.
     if job == "ISODENS_SURF":
         assert settings["job_targets"]["refinement_tol_perc"] == 0.01
+        assert settings["job_targets"]["expected_bodies"] == 1
+        assert settings["job_targets"]["expected_genus"] is None
+        assert cli.par([job, "--expected-bodies", "any"]).job_targets.expected_bodies is None
         cli.run([job, "--no-refinement"])
         disabled = yaml.safe_load(Path("ISODENS_SURF.yml").read_text())
         assert disabled["job_targets"]["refinement_tol_perc"] is None
@@ -130,16 +133,72 @@ def test_surface_job_runs_from_yaml(tmp_path, monkeypatch, name):
     entry, = report["surfaces"]
     assert entry["file"] == name
     assert entry["num_vertices"] == len(mesh.vertices)
+    assert entry["num_faces"] == len(mesh.faces)
+    assert entry["num_bodies"] == saved["meta"]["num_bodies"] == contour.meta.num_bodies == 1
+    assert entry["genus"] == saved["meta"]["genus"] == contour.meta.genus == 0
     assert report["wall_seconds"]["total"] >= report["wall_seconds"]["Load molecule"] > 0
 
 
-def test_surface_job_rejects_unexpected_body_count(tmp_path, monkeypatch):
+def test_surface_target_overrides(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(ValueError, match="expected 2 closed"):
-        cli.run(["ISODENS_SURF", "--wfn", str(WFN), "--bodies", "2",
+    path = Path("ISODENS_SURF.yml")
+    path.write_text("job: ISODENS_SURF\njob_targets:\n  bodies: 2\n  expected_genus: 0\n")
+    assert cli.load_controller(path).job_targets.expected_bodies == 2
+
+    # Legacy names are normalized before applying overrides.
+    cli.run(["-c", str(path), "--bodies", "1", "--expected-genus", "any"])
+    targets = yaml.safe_load(path.read_text())["job_targets"]
+    assert "bodies" not in targets
+    assert (targets["expected_bodies"], targets["expected_genus"]) == (1, None)
+
+
+@pytest.mark.parametrize("target, invalid", [
+    ("expected_bodies", [1, 0]), ("expected_genus", -1), ("expected_genus", []),
+    ("expected_genus", [True]), ("expected_bodies", 1.5),
+])
+def test_surface_invalid_targets(target, invalid):
+    from qcp_density_operations.calc_IsoDensSurf.surface_job import SurfaceTargets
+
+    with pytest.raises(ValueError, match=target):
+        SurfaceTargets(**{target: invalid})
+
+
+def test_surface_multiple_allowed_counts(tmp_path, monkeypatch):
+    from qcp_density_operations.density_eval import DensityEvaluator
+
+    # Two disconnected spheres must be reported as two shells of total genus zero.
+    def two_spheres(self, points):
+        x, y, z = points.T
+        return np.exp(-8 * ((np.abs(x) - 1.8)**2 + y**2 + z**2))
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(DensityEvaluator, "evaluate", two_spheres)
+    cli.run(["ISODENS_SURF", "--wfn", str(WFN), "--expected-bodies", "1,2", "--expected-genus", "0,3",
+             "--grid-spacing", "0.2", "--iso-density", "0.01", "-o", "pair.json"])
+    path = Path("ISODENS_SURF.yml")
+    targets = yaml.safe_load(path.read_text())["job_targets"]
+    assert targets["expected_bodies"] == [1, 2]
+    assert targets["expected_genus"] == [0, 3]
+
+    cli.run(["-c", str(path), "--execute"])
+    entry, = yaml.safe_load(Path("results.yml").read_text())["surfaces"]
+    mesh = IsodensitySurface("pair.json")
+    assert entry["num_bodies"] == mesh.meta.num_bodies == 2
+    assert entry["genus"] == mesh.meta.genus == 0
+
+
+@pytest.mark.parametrize("flag, value, message", [
+    ("--expected-bodies", "2", "expected closed shells 2, found 1"),
+    ("--expected-genus", "1,3", r"expected total genus \[1, 3\], found 0"),
+])
+def test_surface_job_warns_on_unexpected_topology(tmp_path, monkeypatch, flag, value, message):
+    monkeypatch.chdir(tmp_path)
+    with pytest.warns(UserWarning, match=message):
+        cli.run(["ISODENS_SURF", "--wfn", str(WFN), flag, value,
                  "--grid-spacing", "0.4", "-o", "surface.json", "--execute"])
-    assert not Path("surface.json").exists()
-    assert not Path("results.yml").exists()
+    entry, = yaml.safe_load(Path("results.yml").read_text())["surfaces"]
+    mesh = IsodensitySurface("surface.json")
+    assert (entry["num_bodies"], entry["genus"]) == mesh.closed_topology() == (1, 0)
 
 
 @pytest.mark.parametrize("name", ["ESP.yml", "ESP.yaml"])
