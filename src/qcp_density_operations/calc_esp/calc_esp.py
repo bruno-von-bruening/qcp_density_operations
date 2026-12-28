@@ -1,14 +1,15 @@
-import os
 from pathlib import Path
 
 import numpy as np
 from pydantic import validate_call
 from qcp_global_utils.pydantic.pydantic import pdtc_file
 from qcp_objects.objects.grids import interaction_map
-from qcp_global_utils.environment.file_handling import dump_content_to_file, load_json_or_yaml
+from qcp_global_utils.environment.file_handling import dump_content_to_file
+from .calc_esp_ext import load_surface
 from .driver import ESP_driver
 
 from .settings import DEFAULT_FORTRAN_TILE_SIZE, ESPKernelSettings
+from qcp_density_operations.controller.output import ESPOutputSettings, OutputFormat
 from .statistics import write_statistics
 
 avail_modi=['fortran','numpy']
@@ -16,8 +17,6 @@ avail_modi=['fortran','numpy']
 def make_grid_object(inp, surface_values, energy_units, charge_violation):
     """ Create a grid object from qcp_objects library """
     obj=interaction_map(inp=inp, scalars=surface_values, energy_units=energy_units, charge_violation=charge_violation)
-    # evaluate statitical indicators
-    obj.gen_statistical_indicators()
     return obj
 
 @validate_call
@@ -25,9 +24,13 @@ def calc_esp(
     fchk_file: pdtc_file, input: pdtc_file | list[pdtc_file],
     charge_thres=1.e-4,
     do_plot=False, drop=True, output_name=None, *, settings: ESPKernelSettings = ESPKernelSettings(),
+    output: ESPOutputSettings | None = None,
     read_grid: Path | None = None, write_grid: Path | None = None, density_options: dict | None = None,
 ):
     """Evaluate ESP on each surface using the supplied kernel settings."""
+    if output is None:
+        stem, fmt = OutputFormat.split_path(output_name) if output_name else (None, None)
+        output = ESPOutputSettings(filename=str(stem) if stem else None, format=fmt or OutputFormat.JSON)
     if not isinstance(input, list):
         input=[ input ]
     if read_grid is not None and write_grid is not None:
@@ -63,7 +66,7 @@ def calc_esp(
 
     for i, inp in enumerate(input):
         # Load surface
-        surface = load_json_or_yaml(inp)
+        surface = load_surface(inp)
         points = np.asarray(surface['vertices'])
         print(f"Surface {i + 1}/{len(input)}: evaluating ESP at {len(points):,} vertices from {inp}", flush=True)
 
@@ -91,20 +94,20 @@ def calc_esp(
             plt.show()
         if drop:
             obj = make_grid_object(surface, esp, energy_units, charge_violation)
-            name = output_name
-            if name is None:
-                name = os.path.basename(inp).removesuffix('.xz').removesuffix('.gz').replace('_surf.json','').replace('.json','') + '_mapsurf.json'
-            drop_path = str(obj.to_values_file(name))
-            print(f"Wrote ESP map to {drop_path}", flush=True)
-            results['files']['esp-maps'].update({drop_path:{
-                'isodensity_value': obj.meta.iso_density_value,
-                'surface_file': inp,
-                'statistics': write_statistics(obj.statistics.model_dump(), f"esp_{i}"),
-                'spacing': getattr(obj.meta, "grid_spacing", None),
-                'num_faces': obj.meta.num_faces,
-                'num_vertices': obj.meta.num_vertices,
-            }
-            })
+            details = dict(isodensity_value=obj.meta.iso_density_value, surface_file=str(inp),
+                           spacing=getattr(obj.meta, "grid_spacing", None), num_faces=obj.meta.num_faces,
+                           num_vertices=obj.meta.num_vertices)
+
+            # Statistics-only entries are keyed by their input, with no dangling map path.
+            key = str(inp)
+            if output.store_map:
+                stem, _ = OutputFormat.split_path(inp)
+                name = output.path(stem.name.removesuffix("_surf") + "_mapsurf")
+                key = str(obj.to_values_file(name))
+                print(f"Wrote ESP map to {key}", flush=True)
+            if output.store_statistics:
+                details["statistics"] = write_statistics(obj.gen_statistical_indicators(), f"esp_{i}")
+            results["files"]["esp-maps"][key] = details
     results.update({'timings': tracker.timings_dic(), 'info': tracker.info_dic()})
     dump_content_to_file(results, "results.yml")
     return esp

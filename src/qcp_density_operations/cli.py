@@ -13,7 +13,7 @@ from qcp_global_utils.convenience.chdir import chdir
 from qcp_global_utils.parser.parser import is_placeholder
 
 from qcp_density_operations import dmp
-from qcp_density_operations.cli_commands import add_version_option, export_environment
+from qcp_density_operations.cli_commands import add_version_option, export_environment, fast_access_file
 from qcp_density_operations.calc_IsoDensSurf import surface_job
 from qcp_density_operations.calc_esp import esp_job, multipole_job
 from qcp_density_operations.controller.base_controller import JobController, add_common_arguments
@@ -44,6 +44,7 @@ def par(argv=None) -> JobController | Path:
     if keyword is None and path is None:
         descriptions = "\n".join([
             f"  {'EXPORT':<12} {export_environment.__doc__}",
+            f"  fast_access_file  {fast_access_file.__doc__}",
             *(f"  {name:<12} {job.DESCRIPTION}" for name, job in JOBS.items()),
         ])
         parser = argparse.ArgumentParser(
@@ -126,7 +127,8 @@ def load_controller(path, *, keyword=None, arguments=(), execute=False):
     saved = job.CONTROLLER.normalize_settings(saved)
     defaults = job.CONTROLLER.default_kwargs()
     sections = {key: value for key, value in defaults.items() if isinstance(value, dict)}
-    settings = merge_settings(merge_settings(defaults, saved), nest_options(overrides))
+    overrides = job.CONTROLLER.normalize_settings(nest_options(overrides))
+    settings = merge_settings(merge_settings(defaults, saved), overrides)
     with chdir(path.parent):
         conf = job.CONTROLLER.model_validate({
             **settings, "job": keyword, "directory": str(path.parent), "filename": path.name,
@@ -197,6 +199,8 @@ def run(argv):
     """Dispatch a leading command keyword, or load a configured job."""
     if argv and argv[0].upper() == "EXPORT":
         export_environment(argv[1:])
+    elif argv and argv[0].upper() == "FAST_ACCESS_FILE":
+        fast_access_file(argv[1:])
     else:
         run_job(par(argv))
 

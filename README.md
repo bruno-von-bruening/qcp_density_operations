@@ -1,4 +1,41 @@
 # density_operations
+
+## Surface and potential output
+
+Use the `output` section for `ISODENS_SURF`, `ESP` and `MUL_ESP`.
+Choose JSON or YAML (plain, XZ or gzip) for portable files and NPZ for scratch.
+The default format is `json.xz`. The two switches below apply to ESP jobs only.
+
+```yaml
+output:
+  filename: potential    # Omit for automatic naming on multiple ESP surfaces.
+  format: json.xz        # Use --output-format to override this per run.
+  store_map: false       # Skip the values file when only statistics are needed.
+  store_statistics: true # Write the statistical indicators in results_supp.
+```
+
+Use `--[no-]store-map` and `--[no-]store-statistics` to override the switches.
+At least one product must be enabled. Existing `output_file` settings and
+`-o` paths still select the format by suffix. Standalone explicit outputs
+remain on disk. A calling workflow owns any temporary files it requests.
+
+Choose `-o mesh.npz` for `ISODENS_SURF` or `-o potential.npz` for `ESP` and
+`MUL_ESP` to write uncompressed arrays directly. The mesh contains ordered
+vertices, triangular faces, normalized vertex weights and metadata. This mode
+skips the final per-vertex density samples. Choose JSON/XZ if you need those
+samples. A potential contains its values and the metadata needed to match it to
+one mesh. A mesh can be reused across multiple potentials.
+
+Convert existing files without changing or overwriting them. Conversion keeps
+any density samples already present in an existing contour.
+
+```bash
+qcp_dens fast_access_file mesh.json.xz
+qcp_dens fast_access_file potential.json.xz
+qcp_dens fast_access_file potential.npz -o copy.json.xz
+```
+
+## Operations
 Operations based on density evaluations. 
 
 * Compute iso-density surfaces.
@@ -86,7 +123,9 @@ density_evaluation:
   wave_function: water.fchk
   engine: auto
   tile_size: null
-output_file: surface.json.xz
+output:
+  filename: surface
+  format: json.xz
 execute: false
 hardware:
   threads: 4

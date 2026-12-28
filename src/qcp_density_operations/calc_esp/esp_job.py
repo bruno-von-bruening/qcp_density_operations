@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from qcp_density_operations.controller.base_controller import InputFile, MolecularDensityController
 
+from qcp_density_operations.controller.output import ESPOutputSettings
 from .settings import ESPExecution, ESPKernelSettings, RangeSeparationSettings
 
 
@@ -29,13 +30,13 @@ class ESPJob(MolecularDensityController):
     job: Literal["ESP"] = "ESP"
     job_targets: ESPTargets = ESPTargets()
     job_execution: ESPExecution = ESPExecution()
-    output_file: str | None = None
+    output: ESPOutputSettings = ESPOutputSettings()
 
     @model_validator(mode="after")
     def check_settings(self):
         self.kernel_settings()
-        if self.output_file is not None and len(self.job_targets.surfaces) > 1:
-            raise ValueError("With multiple surfaces, omit output_file to name each map from its input")
+        if self.output.store_map and self.output.filename is not None and len(self.job_targets.surfaces) > 1:
+            raise ValueError("With multiple surfaces, omit output.filename to name each map from its input")
         return self
 
     def kernel_settings(self):
@@ -63,7 +64,7 @@ def execute(config):
     config.require_inputs()
     density = config.density_evaluation
     calc_esp(
-        config.source_file, config.job_targets.surfaces, output_name=config.output_file,
+        config.source_file, config.job_targets.surfaces, output=config.output,
         settings=config.kernel_settings(),
         read_grid=Path(density.density_file) if density.density_file else None,
         write_grid=Path(density.save_density) if density.save_density else None,

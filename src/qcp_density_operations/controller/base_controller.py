@@ -148,6 +148,9 @@ class JobController(controller_model, validate_assignment=True):
         if not isinstance(settings, dict):
             return settings
         settings = dict(settings)
+        if "output" in cls.model_fields:
+            from .output import normalize_output
+            normalize_output(settings)
         for old, path in cls.legacy_fields.items():
             source = settings
             if "." in old:
@@ -217,4 +220,5 @@ def add_common_arguments(parser, input_path, controller):
         cache.add_argument("--save-density", "--write-grid", dest="density_evaluation.save_density", type=input_path)
     parser.add_argument("--threads", dest="hardware.threads", type=int)
     parser.add_argument("--memory-limit", dest="hardware.memory_limit")
-    parser.add_argument("-o", "--output-file", dest="output_file")
+    from .output import add_output_arguments
+    add_output_arguments(parser, controller)

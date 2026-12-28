@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from qcp_density_operations.controller.output import ESPOutputSettings
 from qcp_density_operations.controller.base_controller import EngineConfig, InputFile, JobController
 
 
@@ -27,7 +28,7 @@ class MultipoleJob(JobController):
     job: Literal["MUL_ESP"] = "MUL_ESP"
     job_targets: MultipoleTargets = MultipoleTargets()
     job_execution: MultipoleExecution = MultipoleExecution()
-    output_file: str = "test.map.json"
+    output: ESPOutputSettings = ESPOutputSettings(filename="test.map")
 
 
 CONTROLLER = MultipoleJob
@@ -77,23 +78,22 @@ def execute(config):
             stream.write(single.model_dump_json())
             moments = stream.name
 
-    # Publish the exact statistics produced by the multipole calculation.
+    # Both engines return a map in memory. Publish only the selected outputs.
+    from qcp_objects.objects.grids import TriangulatedSurface
     execution = config.job_execution
+    sites = DistributedMultipoleMoments(moments)
+    mesh = TriangulatedSurface(targets.grid)
     if execution.engine == "fortran":
-        from qcp_objects.objects.grids import TriangulatedSurface
         from .dmp import multipole_map
-
-        mapped = multipole_map(DistributedMultipoleMoments(moments), TriangulatedSurface(targets.grid),
-                               ranks, execution.tile_size)
-        report = {
-            "files": {"map": str(mapped.to_values_file(config.output_file))},
-            "results": {"statistical_indicators": mapped.gen_statistical_indicators()},
-        }
+        mapped = multipole_map(sites, mesh, ranks, execution.tile_size)
     else:
-        from qcp_objects.operations.calculate_esp_dmp import calculate_esp_dmp
+        mapped, _ = sites.eval_on_grid(mesh, ranks=ranks)
 
-        calculate_esp_dmp(moments, targets.grid, ranks, ofile=config.output_file,
-                          results_file="results.yml", values_only=True)
-        report = load_json_or_yaml("results.yml")
-    report["files"]["statistics"] = write_statistics(report["results"]["statistical_indicators"], "multipolar")
+    report = {"files": {}, "results": {}}
+    if config.output.store_map:
+        report["files"]["map"] = str(mapped.to_values_file(config.output.path("test.map")))
+    if config.output.store_statistics:
+        statistics = mapped.gen_statistical_indicators()
+        report["results"]["statistical_indicators"] = statistics
+        report["files"]["statistics"] = write_statistics(statistics, "multipolar")
     dump_content_to_file(report, "results.yml")

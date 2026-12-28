@@ -65,14 +65,18 @@ def drop_surface(mol_data, verts, faces, grid_spacing, iso_dens_val, file_name=N
 
 
 def drop_file(file_name, the_data):
-    path = Path(file_name or "dummy_surface.json")
-    if not path.name.endswith((".json", ".json.xz")):
-        path = path.with_name(path.name + ".json")
+    from qcp_global_utils.environment.file_handling import OutputFormat
+    from qcp_objects.objects.surface_files import write_surface_file
+
+    stem, fmt = OutputFormat.split_path(file_name or "dummy_surface.json")
+    path = (fmt or OutputFormat.JSON).path(stem)
     # Store the normalized per-vertex weights once with the shared mesh.
     grid = TriangulatedSurface(the_data)
     the_data = dict(the_data, grid_points_sha256=grid.grid_points_sha256,
-                    triangles_sha256=grid.triangles_sha256, weights_sha256=grid.weights_sha256, weight_type=grid.weight_type, _weights=grid._weights)
-    return dump_content_to_file(the_data, str(path), compact_json=True)
+                    triangles_sha256=grid.triangles_sha256, weights_sha256=grid.weights_sha256,
+                    weight_type=grid.weight_type)
+    the_data["_weights"] = {grid.weight_type: grid.get_weights()}
+    return str(write_surface_file(path, the_data))
 
 
 def iso_core_legacy(density, bounds, level):
@@ -279,15 +283,18 @@ def IsoDensSurf(
             if drop:
                 name = output_name
                 if len(grid_spacing) > 1:
-                    base = Path(output_name or "dummy_surface.json")
-                    suffix = ".json.xz" if base.name.endswith(".json.xz") else ".json"
-                    stem = base.name.removesuffix(suffix)
-                    name = str(base.with_name(f"{stem}_gs{grid_dens}_iso{isod}{suffix}"))
-                # Sample the completed contour in vertex order and store it once with its mesh.
-                contour = IsodensitySurface(vertices=surface.vertices, faces=surface.faces,
-                                            length_units=surface.length_units, meta=surface.meta,
-                                            values=evaluate(surface.vertices))
-                filename = drop_file(name, contour.model_dump())
+                    from qcp_global_utils.environment.file_handling import OutputFormat
+                    stem, fmt = OutputFormat.split_path(output_name or "dummy_surface.json")
+                    name = str((fmt or OutputFormat.JSON).path(f"{stem}_gs{grid_dens}_iso{isod}"))
+                # The fast mesh supports evaluation and plotting without a second density sample.
+                if name and Path(name).suffix == ".npz":
+                    filename = drop_file(name, dict(vertices=surface.vertices, faces=surface.faces,
+                                                    length_units=surface.length_units, meta=surface.meta.model_dump()))
+                else:
+                    contour = IsodensitySurface(vertices=surface.vertices, faces=surface.faces,
+                                                length_units=surface.length_units, meta=surface.meta,
+                                                values=evaluate(surface.vertices))
+                    filename = drop_file(name, contour.model_dump())
                 entry["file"] = os.path.relpath(filename, Path(report_file).parent)
                 results["files"]["grids"][isod] = os.path.realpath(filename)
     results["wall_seconds"] = wall_seconds(tracker)

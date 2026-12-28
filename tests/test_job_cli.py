@@ -14,13 +14,38 @@ from qcp_objects.objects.grids import IsodensitySurface, interaction_map, molecu
 WFN = Path(__file__).resolve().parent / "test_data" / "H2_HF_STO-3G.fchk"
 
 
+def test_fast_access_mesh_and_esp(tmp_path, monkeypatch):
+    from qcp_objects.objects.grids import TriangulatedSurface
+    from qcp_objects.objects.surface_files import read_surface_file
+
+    # A new mesh keeps topology and weights without writing a full JSON contour.
+    monkeypatch.chdir(tmp_path)
+    cli.run(["ISODENS_SURF", "--wfn", str(WFN), "--grid-spacing", "0.5",
+             "--threads", "1", "--execute", "-o", "mesh.npz"])
+    assert not list(tmp_path.glob("*.json*"))
+    mesh = TriangulatedSurface("mesh.npz")
+    assert mesh.closed_topology() == (1, 0)
+    assert "values" not in read_surface_file("mesh.npz")
+
+    # Convert in either direction without overwriting a source or a previous conversion.
+    cli.run(["fast_access_file", "mesh.npz"])
+    assert TriangulatedSurface("mesh.json.xz").weights_sha256 == mesh.weights_sha256
+    with pytest.raises(SystemExit):
+        cli.run(["fast_access_file", "mesh.json.xz"])
+    potential = mesh.provide_scalars(np.arange(len(mesh.vertices), dtype=float), "kJ/mol")
+    potential.to_values_file("values.json.xz")
+    cli.run(["fast_access_file", "values.json.xz"])
+    cli.run(["fast_access_file", "values.npz", "-o", "copy.json"])
+    assert read_surface_file("values.json.xz") == read_surface_file("copy.json")
+
+
 @pytest.mark.parametrize("job", cli.JOBS)
 def test_generate_job_template(tmp_path, monkeypatch, job):
     monkeypatch.chdir(tmp_path)
     cli.run([job])
     settings = yaml.safe_load((tmp_path / f"{job}.yml").read_text())
     assert settings == cli.JOBS[job].CONTROLLER.example()
-    order = ("job", "job_targets", "job_execution", "density_evaluation", "output_file", "execute", "hardware")
+    order = ("job", "job_targets", "job_execution", "density_evaluation", "output", "output_file", "execute", "hardware")
     assert list(settings) == [key for key in order if key in settings]
     cli.JOBS[job].CONTROLLER.write_example("example.yml")
     assert list(yaml.safe_load(Path("example.yml").read_text())) == list(settings)
@@ -218,26 +243,35 @@ def test_esp_argparse_overrides_one_range_separation_option(tmp_path, monkeypatc
     assert settings["hardware"]["threads"] == 2
 
 
-def test_multipole_job_uses_qcp_objects(tmp_path, monkeypatch):
-    from importlib import import_module
-
+@pytest.mark.parametrize("engine", ["fortran", "qcp_objects"])
+def test_multipole_output_selection(tmp_path, monkeypatch, engine):
     monkeypatch.chdir(tmp_path)
-    operation = import_module("qcp_objects.operations.calculate_esp_dmp")
-    calls = []
-
-    def calculate(multipoles, grid, ranks, ofile, *, results_file, values_only):
-        assert values_only
-        calls.append((multipoles, grid, ranks, ofile))
-        Path(ofile).write_text(json.dumps({"file": ofile}))
-        Path(results_file).write_text("files: {}\nresults: {statistical_indicators: {mean: 1.0}}\n")
-
-    monkeypatch.setattr(operation, "calculate_esp_dmp", calculate)
-    Path("H2.mom").touch()
-    Path("surface.json").touch()
-    cli.run(["MUL_ESP", "--mom", "H2.mom", "--grid", "surface.json", "--ranks", "max1", "--engine", "qcp_objects", "--execute"])
-    assert calls == [("H2.mom", "surface.json", "max1", "test.map.json")]
+    Path("moments.json").write_text(json.dumps(dict(atom_types=[1], atom_coordinates=[[0, 0, 0]],
+                                                   spherical_moments=[{"mon": [1.0]}])))
+    Path("surface.json").write_text(json.dumps(dict(vertices=[[1, 0, 0], [0, 2, 0], [0, 0, 4]],
+                                                   faces=[[0, 1, 2]], length_units="BOHR")))
+    args = ["MUL_ESP", "--mom", "moments.json", "--grid", "surface.json", "--engine", engine, "--execute"]
+    cli.run([*args, "-o", "trial.map.npz", "--no-store-map"])
     report = yaml.safe_load(Path("results.yml").read_text())
-    assert yaml.safe_load(Path(report["files"]["statistics"]).read_text()) == {"mean": 1.0}
+    assert set(report["files"]) == {"statistics"}
+    assert Path(report["files"]["statistics"]).is_file()
+    assert not list(tmp_path.glob("*.npz"))
+
+    # An explicit CLI format replaces the suffix saved by the previous invocation.
+    cli.run([*args, "--output-format", "yml.xz", "--store-map", "--no-store-statistics"])
+    report = yaml.safe_load(Path("results.yml").read_text())
+    assert report["files"] == {"map": "trial.map.yml.xz"}
+    assert Path("trial.map.yml.xz").is_file()
+    with pytest.raises(ValueError, match="Select map output"):
+        cli.par(["MUL_ESP", "--no-store-map", "--no-store-statistics"])
+
+
+def test_legacy_output_filename(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path("ESP.yml").write_text("job: ESP\noutput_file: old.esp.json.gz\n")
+    output = cli.par(["ESP"]).output
+    assert output.path("default") == "old.esp.json.gz"
+    assert cli.par(["ESP", "-o", "new.npz"]).output.path("default") == "new.npz"
 
 
 @pytest.mark.parametrize("job", cli.JOBS)

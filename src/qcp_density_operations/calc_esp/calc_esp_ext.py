@@ -36,13 +36,20 @@ def _short_range_cubic_moment(onset, radius, iterations):
     return onset**4 / 4 + width / 2 * np.dot(weights, radii**3 * short)
 
 
+def load_surface(path):
+    from qcp_objects.objects.surface_files import read_surface_file
+    return read_surface_file(path)
+
+
 def process_input(input):
     input_type = None
     if isinstance(input, str):
-        if not input.lower().endswith((".json", ".json.xz", ".json.gz")):
-            raise ValueError(f"Expected a JSON surface file: {input}")
-        input = load_json_or_yaml(input)
-        input_type = "surface.json"
+        from qcp_global_utils.environment.file_handling import OutputFormat
+        _, fmt = OutputFormat.split_path(input)
+        if fmt is None:
+            raise ValueError(f"Expected a JSON, YAML or NPZ surface file: {input}")
+        input_type = "surface." + fmt.value.split(".")[0]
+        input = load_surface(input)
     if isinstance(input, dict):
         return np.asarray(input["vertices"]), np.asarray(input["faces"]), input_type
     if isinstance(input, (list, np.ndarray)):

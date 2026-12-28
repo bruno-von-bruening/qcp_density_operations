@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from qcp_density_operations.controller.base_controller import density_eval_controller
 
+from qcp_density_operations.controller.output import OutputSettings
 from .lattice import DEFAULT_MAX_COARSE_SPACING
 from .surface import ExpectedBodies, ExpectedGenus
 
@@ -45,7 +46,7 @@ class SurfaceJob(density_eval_controller):
     job: Literal["ISODENS_SURF"] = "ISODENS_SURF"
     job_targets: SurfaceTargets = SurfaceTargets()
     job_execution: SurfaceExecution = SurfaceExecution()
-    output_file: str = Field("isodensity_surface.json.xz", pattern=r"\.json(\.xz)?$")
+    output: OutputSettings = OutputSettings(filename="isodensity_surface")
 
 
 CONTROLLER = SurfaceJob
@@ -88,7 +89,7 @@ def execute(config):
     IsoDensSurf(
         config.source_file, iso_dens=[targets.iso_density],
         expected_bodies=targets.expected_bodies, expected_genus=targets.expected_genus,
-        grid_spacing=[targets.grid_spacing], output_name=config.output_file,
+        grid_spacing=[targets.grid_spacing], output_name=config.output.path("isodensity_surface"),
         refinement_levels=execution.cube_subdivision_levels,
         max_coarse_spacing=execution.max_coarse_spacing, max_box_expansions=execution.max_box_expansions,
         dev_tolerance=None if percent is None else percent / 100, do_plot=execution.plot,
