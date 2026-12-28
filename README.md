@@ -104,6 +104,9 @@ The starting spacing doubles the final spacing as many times as fit under
 `max_coarse_spacing` and strictly below the shortest padded box dimension.
 Set `cube_subdivision_levels: 0` for a uniform grid.
 The job keeps starting lattice densities and refinement samples in memory.
+When the surface crosses a face at the edge of the refined region, the worker
+samples the adjacent block at the same spacing. This follows narrow features
+that pass between the coarse sample points without changing the target density.
 Before writing a mesh, the job verifies edge closure, triangle orientation and
 the number of connected surfaces. By default the worker expects one surface.
 A torus counts as one closed surface of genus 1. The worker checks the number

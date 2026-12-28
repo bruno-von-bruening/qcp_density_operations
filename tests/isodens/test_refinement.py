@@ -9,6 +9,31 @@ from qcp_density_operations.calc_IsoDensSurf.refinement import (
 )
 
 
+@pytest.mark.parametrize("tolerance", [None, 1e-4])
+def test_follow_fine_surface_beyond_coarse_neighbors(tolerance):
+    # A thin protrusion crosses several block faces between coarse sample sites.
+    def density(points):
+        sphere = 2.6 - np.linalg.norm(points - [4, 4, 4], axis=-1)
+        center = np.clip(points[..., 0], 4, 15)
+        axis = np.stack((center, np.full_like(center, 5), np.full_like(center, 5)), axis=-1)
+        return 1 + np.maximum(sphere, 0.7 - np.linalg.norm(points - axis, axis=-1))
+
+    # The adaptive mesh should include the entire tip, just like the uniform lattice.
+    fine = density(np.moveaxis(np.indices((19, 11, 11)), 0, -1))
+    vertices, faces = adaptive_marching_cubes(
+        density, fine[::2, ::2, ::2], None, np.zeros(3), 1, 2, 1, dev_tolerance=tolerance,
+    )
+    reference, triangles = adaptive_marching_cubes(
+        density, fine, None, np.zeros(3), 1, 1, 1, dev_tolerance=tolerance,
+    )
+    assert vertices.shape == reference.shape
+    assert faces.shape == triangles.shape
+    assert cKDTree(reference).query(vertices)[0].max() < 2e-6
+    edges = faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2)
+    _, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
+    assert np.all(counts == 2)
+
+
 def test_select_cubes_expands_mask_by_one_shared_edge():
     shape = (6, 6, 6)
     vertices = np.indices(shape).reshape(3, -1).T

@@ -164,6 +164,49 @@ class VertexGrid:
         self._coarse_cubes = None
         self.stride = half
 
+    def _missing_neighbors(self, frontier):
+        """Find unrefined blocks across faces cut by the isosurface."""
+        # A fine crossing can extend beyond the coarse grid's neighbor layer.
+        signs = (self.dens_diff[frontier] > 0).reshape(-1, 3, 3, 3)
+        origins = self.vertices[frontier[:, 0]]
+        neighbors = []
+        for axis in range(3):
+            for side, step in ((0, -2), (2, 2)):
+                face = signs.take(side, axis=axis + 1)
+                crossed = face.any(axis=(1, 2)) & ~face.all(axis=(1, 2))
+                adjacent = origins[crossed]
+                adjacent[:, axis] += step
+                inside = (adjacent[:, axis] >= 0) & (adjacent[:, axis] + 2 < self.shape[axis])
+                neighbors.append(adjacent[inside])
+
+        # A block reached through multiple faces only needs to be sampled once.
+        candidates = np.ravel_multi_index(np.concatenate(neighbors).T, self.shape)
+        present = np.ravel_multi_index(self.vertices[self.blocks[:, 0]].T, self.shape)
+        return np.setdiff1d(candidates, present)
+
+    def complete_crossings(self, evaluate_diff, origin, spacing, samples):
+        """Follow surface crossings onto omitted blocks at the requested spacing."""
+        frontier = self.blocks
+        while len(missing := self._missing_neighbors(frontier)):
+            # Merge the new 3 × 3 × 3 blocks with the sorted fine lattice.
+            offsets = np.indices((3, 3, 3)).reshape(3, -1)
+            ids = missing[:, None] + np.ravel_multi_index(offsets, self.shape)
+            known = np.ravel_multi_index(self.vertices.T, self.shape)
+            sites = np.union1d(known, ids)
+            previous = np.searchsorted(sites, known)
+            frontier = np.searchsorted(sites, ids)
+            self.blocks = np.vstack((previous[self.blocks], frontier))
+            self.vertices = np.column_stack(np.unravel_index(sites, self.shape))
+
+            # Preserve all shared corners and evaluate only genuinely new sites.
+            fresh = np.ones(len(sites), dtype=bool)
+            fresh[previous] = False
+            values = np.empty(len(sites))
+            values[previous] = self.dens_diff
+            if fresh.any():
+                values[fresh] = evaluate_diff.at_sites(self.vertices[fresh], origin, spacing, samples)
+            self.dens_diff = values
+
     def surface_blocks(self):
         """Yield crossed 3 × 3 × 3 parent blocks on the final lattice."""
         if self.stride != 1:
@@ -193,6 +236,7 @@ def refine_grid(evaluate_diff, dens_diff, samples, origin, spacing, stride):
     grid = VertexGrid(dens_diff, stride)
     while grid.stride > 1:
         grid.refine_midpoints(evaluate_diff, origin, spacing, samples)
+    grid.complete_crossings(evaluate_diff, origin, spacing, samples)
     return grid
 
 
