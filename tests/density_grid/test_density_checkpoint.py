@@ -101,7 +101,6 @@ def test_cli_thread_cap_and_progress(tmp_path):
 
 
 def test_replay_reuses_becke_weights_and_checks_arrays(tmp_path, monkeypatch):
-    from qcp_density_operations import grid_settings
     from qcp_density_operations.grid_settings import grid_array_hash
     from qcp_density_operations.density_checkpoint import grid_arrays
 
@@ -115,7 +114,7 @@ def test_replay_reuses_becke_weights_and_checks_arrays(tmp_path, monkeypatch):
     def unexpected_becke(*args, **kwargs):
         pytest.fail("Checkpoint replay recomputed the Becke partition")
 
-    monkeypatch.setattr(grid_settings, "BeckeWeights", unexpected_becke)
+    monkeypatch.setattr("grid.BeckeWeights", unexpected_becke)
     grid, _ = read_samples(path, SOURCE, settings)
     original = grid_arrays(mol, expected)
     for name, array in grid_arrays(mol, grid).items():
@@ -147,6 +146,29 @@ def test_replay_reuses_becke_weights_and_checks_arrays(tmp_path, monkeypatch):
     np.savez(path, **data)
     with pytest.raises(ValueError, match="grid arrays differ"):
         read_samples(path, SOURCE, settings)
+
+
+def test_replay_tolerates_only_grid_roundoff(tmp_path, monkeypatch):
+    from qcp_density_operations.eval_KLD import checkpoint
+
+    # Vary the independently regenerated grid, leaving the archive and hashes intact.
+    settings = MolecularGridSettings(radial=dict(scheme="exponential", points=8),
+                                     angular=dict(scheme="fixed", points=50), rotate=37)
+    path = prepare_density_checkpoint(SOURCE, settings, tmp_path / "sample.npz", max_threads=1)
+    with np.load(path) as archive:
+        points = archive["points"]
+        indices = archive["atom_idxs"]
+    original = checkpoint.quadrature_arrays
+    changes = {"points": points + 4e-15}
+    monkeypatch.setattr(checkpoint, "quadrature_arrays", lambda grid: {**original(grid), **changes})
+    read_samples(path, SOURCE, settings)
+
+    # Reject larger shifts, broadcastable shapes and altered integer boundaries.
+    for key, value in (("points", points + 1e-6), ("points", points[None, ...]), ("atom_idxs", indices + 1)):
+        changes.clear()
+        changes[key] = value
+        with pytest.raises(ValueError, match=f"grid arrays differ.*{key}"):
+            read_samples(path, SOURCE, settings)
 
 
 @pytest.mark.parametrize("bad", [np.nan, -0.01, 1.01])

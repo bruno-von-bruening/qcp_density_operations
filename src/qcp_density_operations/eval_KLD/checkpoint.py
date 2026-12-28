@@ -19,6 +19,18 @@ def _check_becke_partition(grid, numbers, settings):
         raise ValueError("Checkpoint Becke partition differs from the configured quadrature")
 
 
+def _matches_grid_array(expected, stored):
+    # Never broadcast a checkpoint or round atom and shell boundaries.
+    if expected.shape != stored.shape:
+        return False
+    if expected.dtype.kind != "f":
+        return np.array_equal(expected, stored)
+
+    # NumPy versions can round rotated Lebedev points differently (about 4e-15
+    # bohr on the H₂ production grid). The stored arrays are hashed exactly first.
+    return np.allclose(expected, stored, rtol=1e-13, atol=1e-14)
+
+
 def read_samples(filename, wave_function, requested_grid):
     with np.load(filename, allow_pickle=False) as archive:
         metadata = yaml.safe_load(str(archive["provenance_yaml"].item()))
@@ -49,8 +61,9 @@ def read_samples(filename, wave_function, requested_grid):
 
         # Independently check point ordering, shell rules and the molecular weights
         # obtained by multiplying the regenerated atomic weights by the saved fractions.
-        if any(not np.array_equal(array, arrays[key]) for key, array in expected.items()):
-            raise ValueError("Checkpoint grid arrays differ from the configured quadrature")
+        for key, array in expected.items():
+            if not _matches_grid_array(array, arrays[key]):
+                raise ValueError(f"Checkpoint grid arrays differ from the configured quadrature: {key}")
         _check_becke_partition(grid, arrays["atnums"], settings)
         density = archive["density"]
         if density.shape != (grid.size,) or not np.isfinite(density).all():

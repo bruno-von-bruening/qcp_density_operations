@@ -401,6 +401,11 @@ and compares point ordering, shell boundaries and final weights. It checks the
 Becke rule at one point per atom near its partition boundary instead of
 recomputing every fraction. Supply the original FCHK to verify its digest too.
 
+Different NumPy versions can round rotated grid points slightly differently.
+Replay compares regenerated floating-point arrays with `rtol=1e-13` and
+`atol=1e-14`. Array shapes, integer indices, and the digests of the stored
+arrays and grid configuration must match exactly.
+
 ```yaml
 job_execution:
   workers: 2
