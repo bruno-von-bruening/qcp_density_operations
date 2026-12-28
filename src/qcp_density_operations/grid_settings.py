@@ -176,11 +176,12 @@ class MolecularGridSettings(GridParameters):
             rotate=37,
         )
 
-    def build(self, atnums=None, atcoords_bohr=None, *, store=True, mol=None):
+    def build(self, atnums=None, atcoords_bohr=None, *, store=True, mol=None, aim_weights=None):
         """Build a grid from atomic numbers and bohr centers, or from a molecule.
 
         A molecule supplies both atnums and atcoords. With store=True its atomic
         grids are checked against the configured radial and angular rules.
+        For checkpoint replay, supply the saved Becke fractions in grid order.
         """
         # Resolve the molecule shorthand before using the common array builder.
         if mol is not None and (atnums is not None or atcoords_bohr is not None):
@@ -203,7 +204,17 @@ class MolecularGridSettings(GridParameters):
             rules[number] = radial, [LEBEDEV_NPOINTS[size] for size in sizes]
         atoms = [AtomGrid(*rules[number], center=center, rotate=self.rotate)
                  for number, center in zip(numbers, centers)]
-        grid = MolGrid(numbers, atoms, BeckeWeights(order=self.becke_order, radii=self.becke_radii), store=store)
+
+        # Reuse the molecular partition on replay. The radial and angular grids above
+        # are still generated independently to check the exact ordering of the samples.
+        if aim_weights is None:
+            aim_weights = BeckeWeights(order=self.becke_order, radii=self.becke_radii)
+        else:
+            aim_weights = np.asarray(aim_weights)
+            if (aim_weights.shape != (sum(atom.size for atom in atoms),) or aim_weights.dtype.kind != "f"
+                    or not np.isfinite(aim_weights).all() or aim_weights.min() < 0 or aim_weights.max() > 1):
+                raise ValueError("Invalid checkpoint Becke weights")
+        grid = MolGrid(numbers, atoms, aim_weights, store=store)
         if mol is not None and store:
             self.check_grid(grid, mol)
         return grid

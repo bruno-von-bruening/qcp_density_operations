@@ -98,3 +98,63 @@ def test_cli_thread_cap_and_progress(tmp_path):
     assert "25 blocks remaining" in run.stderr and "31/800 density points" in run.stderr
     with np.load(path, allow_pickle=False) as archive:
         assert yaml.safe_load(archive["provenance_yaml"].item())["evaluator"]["max_threads"] == 1
+
+
+def test_replay_reuses_becke_weights_and_checks_arrays(tmp_path, monkeypatch):
+    from qcp_density_operations import grid_settings
+    from qcp_density_operations.grid_settings import grid_array_hash
+    from qcp_density_operations.density_checkpoint import grid_arrays
+
+    # Start with a complete checkpoint and a separately generated reference grid.
+    settings = MolecularGridSettings(radial=dict(scheme="exponential", points=8),
+                                     angular=dict(scheme="fixed", points=50))
+    mol = load_one(str(SOURCE))
+    expected = settings.build(mol=mol)
+    path = prepare_density_checkpoint(SOURCE, settings, tmp_path / "sample.npz", max_threads=1)
+
+    def unexpected_becke(*args, **kwargs):
+        pytest.fail("Checkpoint replay recomputed the Becke partition")
+
+    monkeypatch.setattr(grid_settings, "BeckeWeights", unexpected_becke)
+    grid, _ = read_samples(path, SOURCE, settings)
+    original = grid_arrays(mol, expected)
+    for name, array in grid_arrays(mol, grid).items():
+        np.testing.assert_array_equal(array, original[name])
+
+    # Even consistent hashes for a different declared partition rule must not silently pass.
+    with np.load(path, allow_pickle=False) as archive:
+        data = dict(archive)
+    metadata = yaml.safe_load(data["provenance_yaml"].item())
+    metadata["grid"]["becke_order"] += 1
+    metadata["grid_config_sha256"] = data["grid_config_sha256"] = grid_config_hash(metadata["grid"])
+    data["provenance_yaml"] = yaml.safe_dump(metadata)
+    np.savez(tmp_path / "wrong-rule.npz", **data)
+    with pytest.raises(ValueError, match="Becke partition differs"):
+        read_samples(tmp_path / "wrong-rule.npz", SOURCE, None)
+
+    # The array digest protects the stored partition even before comparing total weights.
+    with np.load(path, allow_pickle=False) as archive:
+        data = dict(archive)
+    data["aim_weights"][0] = 0.25
+    np.savez(path, **data)
+    with pytest.raises(ValueError, match="grid_sha256 mismatch"):
+        read_samples(path, SOURCE, settings)
+
+    # A consistent digest alone does not establish agreement with the quadrature.
+    metadata = yaml.safe_load(data["provenance_yaml"].item())
+    metadata["grid_sha256"] = data["grid_sha256"] = grid_array_hash({key: data[key] for key in original})
+    data["provenance_yaml"] = yaml.safe_dump(metadata)
+    np.savez(path, **data)
+    with pytest.raises(ValueError, match="grid arrays differ"):
+        read_samples(path, SOURCE, settings)
+
+
+@pytest.mark.parametrize("bad", [np.nan, -0.01, 1.01])
+def test_reject_invalid_becke_fractions(bad):
+    settings = MolecularGridSettings(radial=dict(scheme="exponential", points=8),
+                                     angular=dict(scheme="fixed", points=50))
+    mol = load_one(str(SOURCE))
+    with pytest.raises(ValueError, match="Invalid checkpoint Becke weights"):
+        settings.build(mol=mol, aim_weights=np.full(800, bad))
+    with pytest.raises(ValueError, match="Invalid checkpoint Becke weights"):
+        settings.build(mol=mol, aim_weights=np.ones((800, 1)))

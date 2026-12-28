@@ -386,6 +386,12 @@ including the default result file `RESULTS_KLD.yml`.
 For HORTON checkpoint replay, use `--density-file samples.npz --part solution.json`.
 The FCHK is optional for replay. KLD accepts hardware and kernel settings in the job YAML.
 
+KLD and DMP reuse the Becke fractions from the density checkpoint. Replay
+checks the grid and configuration digests, regenerates the atomic quadratures
+and compares point ordering, shell boundaries and final weights. It checks the
+Becke rule at one point per atom near its partition boundary instead of
+recomputing every fraction. Supply the original FCHK to verify its digest too.
+
 ```yaml
 job_execution:
   workers: 2
