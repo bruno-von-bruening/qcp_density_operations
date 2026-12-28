@@ -1,5 +1,6 @@
 """Distributed Cartesian moments from a stockholder partition on a molecular grid."""
 import json
+import os
 from math import comb
 from pathlib import Path
 from typing import Literal
@@ -23,8 +24,8 @@ class DMPTargets(BaseModel):
     max_rank: int = Field(default=4, ge=0, le=MAX_RANK, strict=True)
 
 
-class DMPExecution(EngineConfig[Literal["python"]]):
-    engine: Literal["python"] = "python"
+class DMPExecution(EngineConfig[Literal["fortran", "python"]]):
+    """Use tiled Fortran for Gaussian fits or select the Python reference integration."""
 
 
 class DMPJob(MolecularDensityController):
@@ -43,21 +44,23 @@ def add_arguments(parser, input_path):
     parser.add_argument("--max-rank", dest="job_targets.max_rank", type=int)
 
 
-def integrate(part, molecule, grid, density, *, max_rank, tile_size):
-    """Integrate electronic charge around each nucleus, preserving all Cartesian traces."""
-    from qcp_objects.convention.multipolar_ordering import CartesianComponentOrder
-    from qcp_objects.file_readers.camcasp_reader import read_mom_file
-    from qcp_objects.objects.properties import DistributedMultipoleMoments
-    from .moments import eval_moments
+def _integrate_gaussians(primitive, fit, grid, density, max_rank, order, tile_size, threads):
+    from .eval_KLD.kernel import moment_tile
 
-    # CamCASP rounds ISA coordinates to six decimals in bohr.
-    centers = molecule.atcoords
-    if np.shape(part.centers) != centers.shape or not np.allclose(part.centers, centers, atol=1e-6, rtol=0):
-        raise ValueError("Solution sites do not match the checkpoint")
-    part = part.model_copy(update={"centers": centers})
-    order = CartesianComponentOrder.LOWER_TRIANGULAR
-    primitive = np.zeros((len(centers), comb(max_rank + 3, 3)))
-    primitive[:, 0] = molecule.atcorenums
+    # Generate powers once from the same labels as the Python reference.
+    labels = [label for rank in range(max_rank + 1) for label in order.labels(rank)]
+    powers = np.array([[label.count(axis) for axis in "xyz"] for label in labels], dtype=np.int32)
+    if threads is None:
+        threads = int(os.environ.get("OMP_NUM_THREADS", "1").split(",")[0])
+
+    # The native routine retains only a thread-local moment tensor and per-point fractions.
+    for start in range(0, grid.size, tile_size):
+        tile = slice(start, start + tile_size)
+        primitive -= moment_tile(grid.points[tile], density[tile], grid.weights[tile], fit, powers, threads)
+
+
+def _integrate_python(primitive, part, centers, grid, density, max_rank, order, tile_size):
+    from .moments import eval_moments
 
     # Bound the point-by-site matrix. Zero-density points contribute nothing.
     for start in range(0, grid.size, tile_size):
@@ -71,6 +74,41 @@ def integrate(part, molecule, grid, density, *, max_rank, tile_size):
         for site, center in enumerate(centers):
             primitive[site] -= eval_moments(points, weights, assigned[:, site], center,
                                             max_rank=max_rank, convention=order)
+
+
+def integrate(part, molecule, grid, density, *, max_rank, tile_size, engine="fortran", threads=None):
+    """Integrate electronic charge around each nucleus, preserving all Cartesian traces."""
+    from qcp_objects.convention.multipolar_ordering import CartesianComponentOrder
+    from qcp_objects.file_readers.camcasp_reader import read_mom_file
+    from qcp_objects.objects.properties import DistributedMultipoleMoments
+    from .eval_KLD.gaussian_fit import GaussianFit
+
+    # Validate direct calls before allocating the moment array.
+    if engine not in ("fortran", "python"):
+        raise ValueError(f"Unknown DMP engine {engine!r}")
+    if not 0 <= max_rank <= MAX_RANK or tile_size < 1:
+        raise ValueError("Invalid DMP rank or tile size")
+    density = np.asarray(density, dtype=float)
+    if density.shape != (grid.size,):
+        raise ValueError("Expected one density per grid point")
+
+    # CamCASP rounds ISA coordinates to six decimals in bohr.
+    centers = molecule.atcoords
+    if np.shape(part.centers) != centers.shape or not np.allclose(part.centers, centers, atol=1e-6, rtol=0):
+        raise ValueError("Solution sites do not match the checkpoint")
+    part = part.model_copy(update={"centers": centers})
+    order = CartesianComponentOrder.LOWER_TRIANGULAR
+    primitive = np.zeros((len(centers), comb(max_rank + 3, 3)))
+    primitive[:, 0] = molecule.atcorenums
+
+    # Both engines use the same component ordering and normalization.
+    fit = GaussianFit.from_partition(part) if engine == "fortran" else None
+    if fit is not None and fit.quadratic is not None:
+        _integrate_gaussians(primitive, fit, grid, density, max_rank, order, tile_size, threads)
+    else:
+        if engine == "fortran":
+            print("Using Python DMP integration for a fit outside the quadratic Gaussian kernel.")
+        _integrate_python(primitive, part, centers, grid, density, max_rank, order, tile_size)
 
     # Stone's factor (2k-1)!! / k! scales each symmetric rank without removing traces.
     tensors = [{} for _ in centers]
@@ -124,7 +162,8 @@ def execute(config):
 
     with tracker.timer("integrate"):
         distribution = integrate(part, molecule, grid, density, max_rank=targets.max_rank,
-                                 tile_size=config.job_execution.tile_size)
+                                 tile_size=config.job_execution.tile_size, engine=config.job_execution.engine,
+                                 threads=config.hardware.threads)
     # Keep only the portable distribution fields consumed by qcp_objects readers.
     data = distribution.model_dump(mode="json", exclude={"tag_to_rank", "input_file", "output_file"})
     result = {"distribution": data, "timings": wall_seconds(tracker)}

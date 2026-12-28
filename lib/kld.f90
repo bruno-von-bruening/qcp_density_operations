@@ -80,6 +80,7 @@ function kld_gaussian_tile(n, ns, nt, threads, points, centers, offsets, scales,
                           log_amplitudes, rho, weights, owner, retained, locals, global, trial_integral) &
                           result(status) bind(C)
     use iso_c_binding, only: c_int, c_double
+    use stockholder, only: gaussian_fractions
     implicit none
     integer(c_int), value :: n, ns, nt, threads
     real(c_double), intent(in) :: points(3,n), centers(3,ns), scales(nt), amplitudes(nt), log_amplitudes(nt)
@@ -88,11 +89,10 @@ function kld_gaussian_tile(n, ns, nt, threads, points, centers, offsets, scales,
     real(c_double), intent(in) :: rho(n), weights(n)
     real(c_double), intent(out) :: retained(n), locals(ns), global, trial_integral
     integer(c_int) :: status
-    integer :: i, j, k, squares
-    real(c_double) :: largest
+    integer(c_int) :: point_status
+    integer :: i, j
     logical :: signed_fit
-    real(c_double) :: r2(ns), shapes(ns), factor, value, total, previous_scale
-    real(c_double) :: log_trial, shift, contribution, denominator
+    real(c_double) :: shapes(ns), total, log_trial, contribution
 
     status = 0
     global = 0
@@ -100,8 +100,7 @@ function kld_gaussian_tile(n, ns, nt, threads, points, centers, offsets, scales,
     trial_integral = 0
     signed_fit = any(amplitudes < 0)
     !$omp parallel do schedule(static) num_threads(threads) if(threads > 1) &
-    !$omp private(j,k,squares,r2,shapes,factor,value,total,previous_scale,largest) &
-    !$omp private(log_trial,shift,contribution,denominator) &
+    !$omp private(j,shapes,total,log_trial,contribution,point_status) &
     !$omp reduction(+:global,locals,trial_integral) reduction(max:status)
     do i = 1, n
         retained(i) = 0
@@ -109,104 +108,21 @@ function kld_gaussian_tile(n, ns, nt, threads, points, centers, offsets, scales,
             status = max(status, 1_c_int)
             cycle
         end if
-        do j = 1, ns
-            r2(j) = sum((points(:,i)-centers(:,j))**2)
-            shapes(j) = 0
-            largest = 0
-            previous_scale = -1
-            squares = 0
-            factor = 0
-            do k = offsets(j)+1, offsets(j+1)
-                ! Refresh periodically to bound the roundoff amplified by repeated squaring.
-                if (scales(k) == 2 * previous_scale .and. squares < 6) then
-                    factor = factor * factor
-                    squares = squares + 1
-                else
-                    factor = exp(-scales(k) * r2(j))
-                    squares = 0
-                end if
-                previous_scale = scales(k)
-                value = amplitudes(k) * factor
-                if (factor < tiny(factor) .and. log_amplitudes(k) > 0) then
-                    value = sign(exp(log_amplitudes(k) - scales(k) * r2(j)), amplitudes(k))
-                end if
-                shapes(j) = shapes(j) + value
-                largest = max(largest, abs(value))
-            end do
-            ! Check cancellation before interpreting a tiny residual as a negative site.
-            if (signed_fit .and. largest > 0 .and. shapes(j) <= sqrt(epsilon(value)) * largest) then
-                shapes(j) = precise_shape(j, r2(j), 0.0_c_double)
-            end if
-        end do
-        if (signed_fit .and. any(shapes < 0)) then
-            status = max(status, 3_c_int)
+        call gaussian_fractions(ns, nt, points(:,i), centers, offsets, scales, amplitudes, log_amplitudes, &
+                                signed_fit, rho(i) /= 0, shapes, total, point_status, log_trial)
+        if (point_status /= 0) then
+            status = max(status, point_status)
             cycle
         end if
-        total = sum(shapes)
         trial_integral = trial_integral + weights(i) * total
         if (rho(i) == 0) cycle
 
-        if (total >= tiny(total)) then
-            denominator = total
-            log_trial = log(total)
-        else
-            ! Apply a common log-sum-exp shift before forming relative weights.
-            shift = -huge(shift)
-            do j = 1, ns
-                do k = offsets(j)+1, offsets(j+1)
-                    shift = max(shift, log_amplitudes(k) - scales(k)*r2(j))
-                end do
-            end do
-            if (shift == -huge(shift)) then
-                status = max(status, 2_c_int)
-                cycle
-            end if
-            do j = 1, ns
-                if (signed_fit) then
-                    shapes(j) = precise_shape(j, r2(j), shift)
-                else
-                    shapes(j) = 0
-                    do k = offsets(j)+1, offsets(j+1)
-                        shapes(j) = shapes(j) + exp((log_amplitudes(k) - scales(k)*r2(j)) - shift)
-                    end do
-                end if
-            end do
-            denominator = sum(shapes)
-            if (any(shapes < 0)) then
-                status = max(status, 3_c_int)
-                cycle
-            else if (denominator <= 0) then
-                status = max(status, 2_c_int)
-                cycle
-            end if
-            log_trial = shift + log(denominator)
-        end if
         contribution = weights(i) * (rho(i) * (log(rho(i)) - log_trial))
         global = global + contribution
         do j = 1, ns
-            locals(j) = locals(j) + (shapes(j)/denominator)*contribution
+            locals(j) = locals(j) + shapes(j)*contribution
         end do
-        if (owner > 0) retained(i) = rho(i) * (shapes(owner)/denominator)
+        if (owner > 0) retained(i) = rho(i) * shapes(owner)
     end do
     !$omp end parallel do
-
-contains
-
-    ! Re-evaluate only ill-conditioned sums and underflowed tails. A common shift
-    ! cancels in the fractions and is restored once in the molecular logarithm.
-    pure function precise_shape(site, distance2, common_shift) result(shape)
-        integer, parameter :: wide = selected_real_kind(18)
-        integer, intent(in) :: site
-        real(c_double), intent(in) :: distance2, common_shift
-        real(c_double) :: shape
-        real(wide) :: subtotal, exponent
-        integer :: term
-
-        subtotal = 0
-        do term = offsets(site)+1, offsets(site+1)
-            exponent = -real(scales(term), wide) * distance2 - common_shift
-            subtotal = subtotal + amplitudes(term) * exp(exponent)
-        end do
-        shape = real(subtotal, c_double)
-    end function
 end function

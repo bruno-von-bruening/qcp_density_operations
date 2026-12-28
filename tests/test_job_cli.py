@@ -67,7 +67,7 @@ def test_generate_job_template(tmp_path, monkeypatch, job):
         assert disabled["job_targets"]["refinement_tol_perc"] is None
 
 
-@pytest.mark.parametrize("job", ["ISODENS_SURF", "ESP", "KLD"])
+@pytest.mark.parametrize("job", ["ISODENS_SURF", "ESP", "KLD", "DMP"])
 def test_density_engine_and_tile_size_migrate_and_override(tmp_path, monkeypatch, job):
     monkeypatch.chdir(tmp_path)
     path = Path(f"{job}.yml")
@@ -85,7 +85,7 @@ def test_density_engine_and_tile_size_migrate_and_override(tmp_path, monkeypatch
         assert saved["job_execution"]["tile_size"] == 19
 
 
-@pytest.mark.parametrize("job", ["KLD", "ESP", "MUL_ESP"])
+@pytest.mark.parametrize("job", ["KLD", "DMP", "ESP", "MUL_ESP"])
 def test_python_engine_from_saved_config(tmp_path, monkeypatch, job):
     monkeypatch.chdir(tmp_path)
     cli.run([job, "--engine", "python"])

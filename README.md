@@ -80,7 +80,7 @@ For a single-centre molecular ESP, pass `--expansion-center X Y Z` to `MUL_ESP`
 with coordinates in bohr. For example, `--expansion-center 0 0 0 --ranks max2`
 evaluates the molecular expansion about the origin through quadrupole order.
 
-KLD, ESP and MUL_ESP all accept `--engine fortran` (default) and `--engine python`,
+KLD, DMP, ESP and MUL_ESP all accept `--engine fortran` (default) and `--engine python`,
 or the same values under `job_execution.engine` in YAML. Python KLD uses NumPy
 for the pointwise terms and the global, atomic and radial integrals. Its tiles
 and worker count follow the same settings as Fortran KLD. For a wavefunction
@@ -89,11 +89,11 @@ For example, `qcp_dens -c KLD.yml --engine python --execute` selects Python KLD.
 
 Generated job configurations and reports use `.yml`. Explicit `.yaml` paths are also supported.
 Job YAML files share `hardware`, with optional `threads` and `memory_limit`.
-KLD and ESP can read previously evaluated molecular-grid densities with
+KLD, DMP and ESP can read previously evaluated molecular-grid densities with
 `density_evaluation.density_file` or retain a newly computed density with
 `density_evaluation.save_density`. Both take a file path and default to null.
 The corresponding CLI options are `--density-file` and `--save-density`.
-KLD uses the HORTON density checkpoint format, and ESP uses its own grid archive.
+KLD and DMP use the HORTON density checkpoint format, and ESP uses its own grid archive.
 The memory cap uses a systemd user scope when set. Jobs that evaluate electron
 density share `density_evaluation`, with `wave_function`, `engine`, and
 `tile_size`. Use `--density-engine` and `--density-tile-size` to override them.
@@ -319,6 +319,15 @@ the stockholder solution with `--part`. Set `job_targets.grid` to a molecular
 grid recipe or leave it null for the KLD density defaults. Use `--max-rank`
 to select ranks from zero through the requested maximum (default 4, limit 5).
 Run a prepared file with `qcp_dens DMP -c DMP.yml --execute`.
+
+New DMP jobs default to `job_execution.engine: fortran`. Rebuild the worker
+to use the shared KLD and DMP Gaussian evaluator. It supports signed BS-ISA
+coefficients as long as each site's resulting shape is nonnegative. It
+accumulates all requested Cartesian moments in one pass over each tile.
+Choose the thread count with `--threads` or `hardware.threads`. For tabulated
+or nonquadratic fits the worker reports that it is using Python instead.
+To select the reference implementation explicitly, set
+`job_execution.engine: python` or pass `--engine python`.
 
 The worker integrates the partitioned electron density and adds each nuclear
 charge to its site's monopole. `RESULTS_DMP.json` contains stage timings in
