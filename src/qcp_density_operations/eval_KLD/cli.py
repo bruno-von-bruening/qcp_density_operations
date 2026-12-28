@@ -3,7 +3,6 @@
 from .KLD_controller import KLD_controller
 
 
-DESCRIPTION = "Compute the Kullback-Leibler divergence for a stockholder partition."
 CONTROLLER = KLD_controller
 
 

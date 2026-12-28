@@ -3,10 +3,8 @@
 from array import array
 
 import numpy as np
-from scipy.spatial import cKDTree
-from skimage.measure import marching_cubes
 
-from .surface import TriangulatedSurface
+from qcp_objects.objects.grids import TriangulatedSurface
 
 
 # Each row indexes one child's eight corners in the shared 3 × 3 × 3 split lattice.
@@ -94,6 +92,8 @@ def _prune_samples(samples, origins, half):
     if not len(origins):
         samples.clear()
         return
+    from scipy.spatial import cKDTree
+
     centers = cKDTree(origins + half)
     # Snapshot keys for deletion, but limit coordinate and query arrays to one batch.
     keys = list(samples)
@@ -270,6 +270,8 @@ def iso_core_adaptive(evaluate, coarse_density, samples, origin, spacing, stride
 
 
 def _march_blocks(blocks, origin, spacing, evaluate_diff, endpoint_diff, dev_tolerance):
+    from skimage.measure import marching_cubes
+
     vertex_ids = {}
     # Pack triangle indices as they arrive so NumPy can view the same buffer without copying it.
     face_indices = array("q")

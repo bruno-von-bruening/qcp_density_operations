@@ -110,7 +110,7 @@ def test_spherical_shells_do_not_warn(bodies):
 
 
 def test_surface_closure():
-    from qcp_density_operations.calc_IsoDensSurf.surface import TriangulatedSurface
+    from qcp_objects.objects.grids import TriangulatedSurface
 
     faces = np.array([[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]])
     def closed(triangles):

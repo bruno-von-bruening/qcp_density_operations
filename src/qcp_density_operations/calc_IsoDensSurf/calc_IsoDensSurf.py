@@ -18,8 +18,8 @@ from qcp_density_operations.objects.density_grid import load_molecule
 from qcp_density_operations.util.environment import my_list_float
 
 from .lattice import DEFAULT_MAX_COARSE_SPACING, generate_grid, get_space_margins, prepare_lattice
-from qcp_objects.objects.grids import IsodensitySurface
-from .surface import ExpectedBodies, ExpectedGenus, TriangulatedSurface, validate_topology
+from qcp_objects.objects.grids import IsodensitySurface, TriangulatedSurface
+from .surface import ExpectedBodies, ExpectedGenus, validate_topology
 from .refinement import iso_core_adaptive
 
 def marching_cubes(rho_mesh, iso_dens):

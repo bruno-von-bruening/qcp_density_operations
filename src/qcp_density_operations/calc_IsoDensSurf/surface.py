@@ -1,11 +1,12 @@
 """Topology expectations for triangulated isodensity surfaces."""
 
 import warnings
-from typing import Annotated
+from typing import Annotated, TYPE_CHECKING
 
 from pydantic import Field
 
-from qcp_objects.objects.grids import TriangulatedSurface
+if TYPE_CHECKING:
+    from qcp_objects.objects.grids import TriangulatedSurface
 
 
 # A target accepts one count, a nonempty list of alternatives, or any count.
@@ -26,7 +27,7 @@ def _warn_on_mismatch(level, description, actual, expected):
         )
 
 
-def validate_topology(surface: TriangulatedSurface, level, expected_bodies, expected_genus):
+def validate_topology(surface: "TriangulatedSurface", level, expected_bodies, expected_genus):
     # Always measure closure, even when both targets are unrestricted.
     try:
         num_bodies, genus = surface.closed_topology()

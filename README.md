@@ -105,6 +105,14 @@ by qcp_run_horton samples the job and its children. After success or a calculati
 error it writes elapsed time, CPU load and sampled resident memory to
 `results_supp/<config-stem>_resources.yml` beside the job configuration.
 
+The CLI records `import_timings` in seconds for each job. `job_imports` measures
+loading the selected controller and its dependencies. `worker_imports` measures
+loading that controller again in a separate interpreter when hardware limits
+require one. KLD, DMP and surface stage timings also include these fields.
+The numerical tracker's `total` excludes both phases. The process monitor
+starts after controller loading and includes the child interpreter's startup.
+Imports deferred to individual calculation steps count toward those steps.
+
 ### Isodensity surfaces
 
 ```yaml

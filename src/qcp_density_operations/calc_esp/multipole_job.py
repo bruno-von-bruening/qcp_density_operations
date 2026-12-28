@@ -8,9 +8,6 @@ from qcp_density_operations.controller.output import ESPOutputSettings
 from qcp_density_operations.controller.base_controller import EngineConfig, InputFile, JobController
 
 
-DESCRIPTION = "Evaluate the distributed multipole potential on a grid."
-
-
 class MultipoleTargets(BaseModel):
     model_config = ConfigDict(extra="forbid")
     multipoles: InputFile = JobController.make_placeholder("multipole_file")

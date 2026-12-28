@@ -11,9 +11,6 @@ from qcp_density_operations.controller.output import ESPOutputSettings
 from .settings import ESPExecution, ESPKernelSettings, RangeSeparationSettings
 
 
-DESCRIPTION = "Evaluate electrostatic potential on one or more surfaces."
-
-
 class ESPTargets(BaseModel):
     model_config = ConfigDict(extra="forbid")
     surfaces: list[InputFile] = []

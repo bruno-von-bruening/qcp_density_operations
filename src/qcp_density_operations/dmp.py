@@ -14,8 +14,6 @@ from .controller.base_controller import EngineConfig, InputFile, MolecularDensit
 from .controller.resource_reports import wall_seconds
 from .grid_settings import MolecularGridSettings
 
-DESCRIPTION = "Integrate full Cartesian multipoles of a stockholder partition."
-
 
 class DMPTargets(BaseModel):
     model_config = ConfigDict(extra="forbid")

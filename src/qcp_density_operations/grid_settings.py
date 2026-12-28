@@ -8,11 +8,6 @@ from importlib.resources import files
 from typing import Annotated, Literal
 
 import numpy as np
-from grid import (
-    AngularGrid, AtomGrid, BeckeRTransform, BeckeWeights, ExpRTransform,
-    GaussChebyshev, GaussLegendre, MolGrid, OneDGrid, UniformInteger,
-)
-from grid.angular import LEBEDEV_DEGREES, LEBEDEV_NPOINTS
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
@@ -21,6 +16,9 @@ class GridParameters(BaseModel):
 
 
 def _lebedev_size(value):
+    # Templates need the schema alone. Validate explicit counts against qc-grid.
+    from grid.angular import LEBEDEV_NPOINTS
+
     if value not in LEBEDEV_NPOINTS:
         raise ValueError(f"Unsupported Lebedev point count: {value}")
     return value
@@ -44,6 +42,8 @@ class ExponentialRadial(GridParameters):
         return self
 
     def build(self, atnum=None):
+        from grid import ExpRTransform, UniformInteger
+
         return ExpRTransform(self.rmin, self.rmax, self.points - 1).transform_1d_grid(
             UniformInteger(self.points)
         )
@@ -57,6 +57,8 @@ class BeckeRadial(GridParameters):
     scale: Positive = 1.5
 
     def build(self, atnum=None):
+        from grid import BeckeRTransform, GaussChebyshev, GaussLegendre
+
         rule = GaussLegendre if self.quadrature == "gauss-legendre" else GaussChebyshev
         return BeckeRTransform(self.rmin, self.scale).transform_1d_grid(rule(self.points))
 
@@ -77,6 +79,8 @@ class TreutlerAhlrichsRadial(GridParameters):
     scale: Positive = 1.0
 
     def build(self, atnum):
+        from grid import OneDGrid
+
         if not 1 <= atnum < len(_TREUTLER_RADII):
             raise ValueError("Treutler–Ahlrichs atomic scales are tabulated for H through Kr")
         step = np.pi / (self.points + 1)
@@ -95,6 +99,8 @@ class MuraKnowlesRadial(GridParameters):
     scale: Positive = 1.0
 
     def build(self, atnum):
+        from grid import OneDGrid
+
         length = self.scale * (7.0 if atnum in (3, 4, 11, 12, 19, 20) else 5.2)
         x = (np.arange(self.points) + 0.5) / self.points
         radii = -length * np.log1p(-x**3)
@@ -124,6 +130,9 @@ class PrunedAngular(GridParameters):
         return None if value == "default" else value
 
     def shell_sizes(self, atnum, radii):
+        from grid import AngularGrid
+        from grid.angular import LEBEDEV_DEGREES
+
         table = files("grid.data.prune_grid").joinpath(f"prune_grid_{self.preset}.npz")
         with table.open("rb") as stream, np.load(stream) as data:
             if f"{atnum}_rad" not in data:
@@ -183,6 +192,9 @@ class MolecularGridSettings(GridParameters):
         grids are checked against the configured radial and angular rules.
         For checkpoint replay, supply the saved Becke fractions in grid order.
         """
+        from grid import AtomGrid, BeckeWeights, MolGrid
+        from grid.angular import LEBEDEV_NPOINTS
+
         # Resolve the molecule shorthand before using the common array builder.
         if mol is not None and (atnums is not None or atcoords_bohr is not None):
             raise ValueError("Supply a molecule or atomic numbers and coordinates separately")

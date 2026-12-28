@@ -1,27 +1,36 @@
 """Command-line interface for QCP density operations."""
 
+from __future__ import annotations
+
 import argparse
+import json
 import os
 import shlex
 import sys
+from importlib import import_module
 from pathlib import Path
 from subprocess import CalledProcessError
 from tempfile import TemporaryDirectory
+from time import perf_counter
+from typing import TYPE_CHECKING
 
 import yaml
-from qcp_global_utils.convenience.chdir import chdir
-from qcp_global_utils.parser.parser import is_placeholder
 
-from qcp_density_operations import dmp
 from qcp_density_operations.cli_commands import add_version_option, export_environment, fast_access_file
-from qcp_density_operations.calc_IsoDensSurf import surface_job
-from qcp_density_operations.calc_esp import esp_job, multipole_job
-from qcp_density_operations.controller.base_controller import JobController, add_common_arguments
-from qcp_density_operations.controller.resource_reports import monitor_job
-from qcp_density_operations.eval_KLD import cli as kld
+from qcp_density_operations.controller.resource_reports import import_timings, monitor_job
+
+if TYPE_CHECKING:
+    from qcp_density_operations.controller.base_controller import JobController
 
 
-JOBS = {"KLD": kld, "DMP": dmp, "ISODENS_SURF": surface_job, "ESP": esp_job, "MUL_ESP": multipole_job}
+# Keep help and version checks independent of the scientific backends.
+JOBS = {
+    "KLD": (".eval_KLD.cli", "Compute the Kullback-Leibler divergence for a stockholder partition."),
+    "DMP": (".dmp", "Integrate full Cartesian multipoles of a stockholder partition."),
+    "ISODENS_SURF": (".calc_IsoDensSurf.surface_job", "Generate a triangulated isodensity surface."),
+    "ESP": (".calc_esp.esp_job", "Evaluate electrostatic potential on one or more surfaces."),
+    "MUL_ESP": (".calc_esp.multipole_job", "Evaluate the distributed multipole potential on a grid."),
+}
 
 
 def common_options():
@@ -45,7 +54,7 @@ def par(argv=None) -> JobController | Path:
         descriptions = "\n".join([
             f"  {'EXPORT':<12} {export_environment.__doc__}",
             f"  fast_access_file  {fast_access_file.__doc__}",
-            *(f"  {name:<12} {job.DESCRIPTION}" for name, job in JOBS.items()),
+            *(f"  {name:<12} {description}" for name, (_, description) in JOBS.items()),
         ])
         parser = argparse.ArgumentParser(
             prog="qcp_dens", parents=[common], usage="%(prog)s JOB [options] | %(prog)s -c FILE [options]",
@@ -71,17 +80,21 @@ def read_config(path):
 
 def job_definition(keyword):
     try:
-        return JOBS[str(keyword).upper()]
+        module, _ = JOBS[str(keyword).upper()]
     except KeyError:
         raise ValueError(f"Unknown job {keyword!r}. Available jobs: {', '.join(JOBS)}") from None
+    return import_module(module, __package__)
 
 
 def parse_job_options(keyword, job, arguments, directory):
+    from qcp_global_utils.parser.parser import is_placeholder
+    from qcp_density_operations.controller.base_controller import add_common_arguments
+
     def input_path(value):
         return value if is_placeholder(value) else os.path.relpath(value, directory)
 
     parser = argparse.ArgumentParser(
-        prog=f"qcp_dens {keyword}", description=job.DESCRIPTION, parents=[common_options()],
+        prog=f"qcp_dens {keyword}", description=JOBS[keyword][1], parents=[common_options()],
         allow_abbrev=False, argument_default=argparse.SUPPRESS,
     )
     add_common_arguments(parser, input_path, job.CONTROLLER)
@@ -117,7 +130,16 @@ def load_controller(path, *, keyword=None, arguments=(), execute=False):
         if "job" not in saved:
             raise ValueError(f"Missing job keyword in {path}")
         keyword = str(saved["job"])
+
+    # Measure dependency loading separately from parsing and numerical work.
+    start = perf_counter()
+    from qcp_global_utils.convenience.chdir import chdir
+    from qcp_global_utils.parser.parser import is_placeholder
+
     job = job_definition(keyword)
+    if (timings := import_timings.get()) is not None:
+        timings["job_imports"] = perf_counter() - start
+
     keyword = keyword.upper()
     overrides = parse_job_options(keyword, job, arguments, path.parent) if arguments else {}
     if saved is None:
@@ -149,6 +171,10 @@ def run_job(config: JobController | str | Path):
     """Load a saved job or write a controller, then execute it when requested."""
     if isinstance(config, (str, Path)):
         config = load_controller(config)
+
+    # Resolve relative inputs beside the configuration file.
+    from qcp_global_utils.convenience.chdir import chdir
+
     path = Path(config.file_path).resolve()
     display_path = os.path.relpath(path)
     with chdir(path.parent):
@@ -179,20 +205,42 @@ def execute_job(config):
         # The scope inherits the original job directory for relative inputs and outputs.
         command = [
             sys.executable, "-c",
-            "import sys; from qcp_density_operations.cli import execute_scoped_job; execute_scoped_job(sys.argv[1])",
+            "import sys; from qcp_density_operations.cli import execute_scoped_job; execute_scoped_job(*sys.argv[1:])",
             str(payload),
         ]
+
+        # A scoped interpreter also imports the controller. Exchange only timings.
+        report = Path(directory) / "imports.json"
+        timings = import_timings.get()
+        if timings is not None:
+            report.write_text(json.dumps(timings))
+            command.append(str(report))
         if threads is not None:
             command = ["env", *(f"{name}={threads}" for name in (
                 "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
             )), *command]
+
         run_in_memory_scope(command, limit)
+        if timings is not None:
+            timings.update(json.loads(report.read_text()))
 
 
-def execute_scoped_job(path):
+def execute_scoped_job(path, report=None):
     settings = read_config(Path(path))
+    start = perf_counter()
     job = job_definition(settings["job"])
-    job.execute(job.CONTROLLER.model_validate(settings))
+    elapsed = perf_counter() - start  # Exclude validation and execution.
+
+    # Include the parent and child phases in both the result and resource report.
+    timings = json.loads(Path(report).read_text()) if report else {}
+    timings["worker_imports"] = elapsed
+    if report:
+        Path(report).write_text(json.dumps(timings))
+    token = import_timings.set(timings)
+    try:
+        job.execute(job.CONTROLLER.model_validate(settings))
+    finally:
+        import_timings.reset(token)
 
 
 def run(argv):
@@ -202,7 +250,11 @@ def run(argv):
     elif argv and argv[0].upper() == "FAST_ACCESS_FILE":
         fast_access_file(argv[1:])
     else:
-        run_job(par(argv))
+        token = import_timings.set({})
+        try:
+            run_job(par(argv))
+        finally:
+            import_timings.reset(token)
 
 
 def main(argv=None):

@@ -11,9 +11,6 @@ from .lattice import DEFAULT_MAX_COARSE_SPACING
 from .surface import ExpectedBodies, ExpectedGenus
 
 
-DESCRIPTION = "Generate a triangulated isodensity surface."
-
-
 class SurfaceTargets(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_bodies: ExpectedBodies = 1

@@ -32,6 +32,7 @@ def test_execute_configures_and_executes_water_job(tmp_path):
     assert settings["execute"] is False
     data = yaml.safe_load((tmp_path / settings["output_file"]).read_text())
     result = KLDResult.model_validate(data)
+    assert result.timings["job_imports"] > 0
     # Density evaluators can round different low-density samples to zero.
     assert result.kld_global == pytest.approx(0.03754337858603542, abs=5e-8)
     from qcp_global_utils.shell_processes.resource_report import ProcessResourceUsage

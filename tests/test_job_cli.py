@@ -1,6 +1,8 @@
 import json
 import lzma
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +16,26 @@ from qcp_objects.objects.grids import IsodensitySurface, interaction_map, molecu
 WFN = Path(__file__).resolve().parent / "test_data" / "H2_HF_STO-3G.fchk"
 
 
+@pytest.mark.parametrize("keyword", ["--version", "--help", *cli.JOBS])
+def test_dispatch_loads_only_requested_job(tmp_path, keyword):
+    # Inspect a fresh interpreter so other tests cannot mask eager imports.
+    code = """
+import sys
+from qcp_density_operations import cli
+keyword = sys.argv[1]
+try:
+    cli.run([keyword])
+except SystemExit as result:
+    assert result.code == 0
+for name, (path, _) in cli.JOBS.items():
+    assert ('qcp_density_operations' + path in sys.modules) == (name == keyword)
+assert not {'scipy', 'grid', 'sympy', 'skimage', 'qcp_objects.objects.grids'} & sys.modules.keys()
+if keyword.startswith('--'):
+    assert 'numpy' not in sys.modules
+"""
+    subprocess.run([sys.executable, "-c", code, keyword], cwd=tmp_path, check=True)
+
+
 def test_fast_access_mesh_and_esp(tmp_path, monkeypatch):
     from qcp_objects.objects.grids import TriangulatedSurface
     from qcp_objects.objects.surface_files import read_surface_file
@@ -22,6 +44,8 @@ def test_fast_access_mesh_and_esp(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     cli.run(["ISODENS_SURF", "--wfn", str(WFN), "--grid-spacing", "0.5",
              "--threads", "1", "--execute", "-o", "mesh.npz"])
+    imports = yaml.safe_load(Path("results_supp/ISODENS_SURF_resources.yml").read_text())["import_timings"]
+    assert imports["job_imports"] > 0 and imports["worker_imports"] > 0
     assert not list(tmp_path.glob("*.json*"))
     mesh = TriangulatedSurface("mesh.npz")
     assert mesh.closed_topology() == (1, 0)
@@ -44,10 +68,11 @@ def test_generate_job_template(tmp_path, monkeypatch, job):
     monkeypatch.chdir(tmp_path)
     cli.run([job])
     settings = yaml.safe_load((tmp_path / f"{job}.yml").read_text())
-    assert settings == cli.JOBS[job].CONTROLLER.example()
+    controller = cli.job_definition(job).CONTROLLER
+    assert settings == controller.example()
     order = ("job", "job_targets", "job_execution", "density_evaluation", "output", "output_file", "execute", "hardware")
     assert list(settings) == [key for key in order if key in settings]
-    cli.JOBS[job].CONTROLLER.write_example("example.yml")
+    controller.write_example("example.yml")
     assert list(yaml.safe_load(Path("example.yml").read_text())) == list(settings)
     assert set(settings["hardware"]) == {"threads", "memory_limit"}
     assert not settings["execute"]
@@ -152,6 +177,7 @@ def test_surface_job_runs_from_yaml(tmp_path, monkeypatch, name):
     np.testing.assert_allclose(restored.scalars, expected, rtol=1e-12)
     usage = yaml.safe_load(Path("results_supp/ISODENS_SURF_resources.yml").read_text())
     assert usage["wall_seconds"] > 0
+    assert usage["import_timings"]["job_imports"] == report["wall_seconds"]["job_imports"] > 0
     assert usage["peak_rss_bytes"] > 0
     assert report["spacings"] == [0.4]
     assert report["isodensities"] == [0.001]
