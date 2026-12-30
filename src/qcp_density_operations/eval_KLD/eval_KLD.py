@@ -1,7 +1,6 @@
 import os
 from concurrent.futures import ThreadPoolExecutor
 
-import json
 import warnings
 from pathlib import Path
 from time import perf_counter
@@ -237,8 +236,9 @@ def _integrate(part, dens, job, threads, workers, engine):
     tracker = Tracker()
 
     if isinstance(part, str):
-        with tracker.timer("load_partition"), open(part, encoding="utf-8") as solution:
-            part = Stockholder_Partitioning(**json.load(solution))
+        with tracker.timer("load_partition"):
+            # Dispatch tabulated ISA and analytical solutions through the same reader as DMP.
+            part = Stockholder_Partitioning.from_file(part, grid_factory=MolecularGridSettings)
 
     evaluator = None
     molecule = None

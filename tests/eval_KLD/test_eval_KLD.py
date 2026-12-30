@@ -63,6 +63,21 @@ def test_eval_kld_uses_both_sites_and_quadrature_weights(partition, dens, use_qc
     assert result.kld_anisotropic == []
 
 
+def test_isa_solution_file(tmp_path, dens):
+    from qcp_objects.objects.isa import ISAStockholder
+
+    # Load a deferred ISA fit with tabulated radial densities from the job file.
+    site = dict(radial_points=[0., 1., 2.], radial_weights=[0.1] * 3, density=[1., 0.5, 0.1])
+    fit = ISAStockholder(centers=[(0., 0., 0.), (0., 0., 1.)], atom_types=["H", "H"],
+                         basis_expansions=[site, site])
+    path = tmp_path / "solution.json"
+    path.write_text(fit.model_dump_json())
+    dens.values = [1.5, 1.5, 0.6]
+    with pytest.warns(UserWarning, match="requires atom-centered shells"):
+        result = eval_KLD(str(path), dens)
+    assert result.kld_global == pytest.approx(0.0)
+
+
 def test_eval_kld_is_zero_for_matching_densities(partition, dens):
     dens.values = [5 / 4, 7 / 4, 25 / 32]
 

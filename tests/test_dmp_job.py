@@ -18,6 +18,25 @@ WFN = FIXTURES / "SP_PBE0_aug-cc-pvtz_h2o.fchk"
 PART = FIXTURES / "solution.json"
 
 
+@pytest.mark.parametrize("scheme", ["exponential", "becke", "treutler-ahlrichs", "mura-knowles"])
+def test_compact_isa_grid(tmp_path, scheme):
+    # Li and H exercise the element-specific scales in both atomic rules.
+    radial = {"scheme": scheme, "points": 30}
+    samples = [[1.0] * 30, [1e-80] * 30]
+    path = tmp_path / "solution.json"
+    path.write_text(json.dumps(dict(representation="radial_samples", atom_types=["Li", "H"],
+                                    centers=[[0, 0, 0], [0, 0, 3]], radial=radial, densities=samples)))
+    solution = Stockholder_Partitioning.from_file(path, grid_factory=dmp.MolecularGridSettings)
+
+    # Rebuild the original fit independently of any integration settings.
+    for index, number in enumerate([3, 1]):
+        mesh = dmp.MolecularGridSettings(radial=radial).radial.build(number)
+        site = solution.basis_expansions[index]
+        np.testing.assert_array_equal(site.radial_points, mesh.points)
+        np.testing.assert_array_equal(site.radial_weights, mesh.weights)
+        np.testing.assert_array_equal(site.density, samples[index])
+
+
 def test_water_moments_and_density_replay(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     grid = {"radial": {"scheme": "becke", "points": 36, "scale": 1.0, "rmin": 0.0,

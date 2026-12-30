@@ -141,7 +141,7 @@ def execute(config):
 
     tracker = Tracker()
     with tracker.timer("load_inputs"):
-        part = Stockholder_Partitioning.from_file(targets.stockholder_weights)
+        part = Stockholder_Partitioning.from_file(targets.stockholder_weights, grid_factory=MolecularGridSettings)
         molecule = load_molecule(wave)
     if options.density_file:
         with tracker.timer("load_density_checkpoint"):
