@@ -123,14 +123,42 @@ def _radial_klds(part, sites, reference, active_indices, evaluator, threads, fit
     return radials
 
 
+def _spherical_average(atom, assigned, site, radial_weights):
+    """Bound the effect of signed angular quadrature in the density tail."""
+    average = atom.integrate_angular_coordinates(assigned) / (4 * np.pi)
+    negative = np.flatnonzero(average < 0)
+    if not negative.size:
+        return average
+
+    # Limit both the density (e/bohr³) and total discarded charge per site (e).
+    charge = np.sum(np.abs(average[negative] * radial_weights[negative]))
+    if not (average.min() >= -1e-18 and charge <= 1e-18):
+        raise ValueError(f"Negative spherical average at site {site + 1}: {average.min():.6g}")
+
+    # Only signed rules acting on nonnegative samples can use this correction.
+    for shell in negative:
+        start, stop = atom.indices[shell:shell + 2]
+        if not (np.all(assigned[start:stop] >= 0) and np.any(atom.weights[start:stop] < 0)):
+            raise ValueError(f"Invalid negative average at site {site + 1}, shell {shell + 1}")
+
+    warnings.warn(
+        f"Zeroed {negative.size} negative spherical average(s) at site {site + 1} "
+        f"from signed angular quadrature (minimum {average.min():.6g}, charge {charge:.6g} e).",
+        RuntimeWarning, stacklevel=2,
+    )
+    average[negative] = 0.0
+    return average
+
+
 def _radial_kld(atom, assigned, site, basis, fit, threads, reductions=kernel):
     radii = atom.rgrid.points
-    spherical_average = atom.integrate_angular_coordinates(assigned) / (4 * np.pi)
+    radial_weights = atom.rgrid.weights * (4 * np.pi * radii**2)
+    spherical_average = _spherical_average(atom, assigned, site, radial_weights)
     if fit is None:
         _, pro_atom = basis.evaluate(radii)
     else:
         pro_atom = fit.sites[site].values(radii**2, logarithmic=True)
-    _, radial = reductions.weighted_terms(spherical_average, pro_atom, atom.rgrid.weights * (4 * np.pi * radii**2),
+    _, radial = reductions.weighted_terms(spherical_average, pro_atom, radial_weights,
                                min(threads, len(radii)), logarithmic=fit is not None)
     return radial
 

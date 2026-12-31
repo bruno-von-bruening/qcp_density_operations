@@ -230,6 +230,31 @@ def test_positive_gaussian_tail_contributes_to_all_klds(partition, engine):
     np.testing.assert_allclose(result.kld_anisotropic, 0, atol=expected * 1e-11)
 
 
+def test_signed_lebedev_tail(partition):
+    from qcp_density_operations.eval_KLD.eval_KLD import _radial_kld
+
+    # The 266-point rule can integrate a positive, highly localized tail below zero.
+    grid = OneDGrid(np.array([13.7229]), np.array([0.44]))
+    with pytest.warns(UserWarning, match="Lebedev"):
+        atom = AtomGrid(grid, degrees=[27])
+    assigned = np.where(atom.weights < 0, 1e-25, 1e-100)
+    basis = partition.basis_expansions[0]
+    with pytest.warns(RuntimeWarning, match="signed angular quadrature"):
+        assert _radial_kld(atom, assigned, 0, basis, None, 1) == 0
+
+    # Even a tiny average is unsafe if the shell carries appreciable charge.
+    average = atom.integrate_angular_coordinates(assigned) / (4 * np.pi)
+    with pytest.raises(ValueError, match="Negative spherical average"):
+        _radial_kld(atom, assigned * (1e-19 / abs(average[0])), 0, basis, None, 1)
+
+    # Reject significant negative averages and negative point samples.
+    with pytest.raises(ValueError, match="Negative spherical average"):
+        _radial_kld(atom, assigned * 1e25, 0, basis, None, 1)
+    assigned[atom.weights > 0] = -1e-100
+    with pytest.raises(ValueError, match="Invalid negative average"):
+        _radial_kld(atom, assigned, 0, basis, None, 1)
+
+
 def test_fused_quadratic_tile_matches_reference(partition):
     from qcp_density_operations.eval_KLD.kernel import gaussian_tile
     from qcp_density_operations.eval_KLD.gaussian_fit import GaussianFit
