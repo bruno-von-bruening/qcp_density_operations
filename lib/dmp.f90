@@ -1,38 +1,54 @@
-! Contract a single Stone multipole rank over its contributing sites.
-subroutine dmp_rank(n, points, nsites, centers, rank, nterms, powers, coeffs, tile_size, values) bind(C)
+! Evaluate selected ranks in one traversal of the vertex-site pairs.
+subroutine dmp_ranks(n, points, ns, centers, highest, nt, offsets, powers, coeffs, active, &
+                     tile_size, nout, cutoffs, values) bind(C)
     use iso_c_binding
     implicit none
     integer(c_int64_t), value :: n
-    integer(c_int), value :: nsites, rank, nterms, tile_size
-    real(c_double), intent(in) :: points(3,n), centers(3,nsites), coeffs(nterms,nsites)
-    integer(c_int), intent(in) :: powers(3,nterms)
-    real(c_double), intent(inout) :: values(n)
+    integer(c_int), value :: ns, highest, nt, tile_size, nout
+    real(c_double), intent(in) :: points(3,n), centers(3,ns), coeffs(nt,ns)
+    integer(c_int), intent(in) :: offsets(0:highest+1), powers(3,nt), active(0:highest,ns), cutoffs(nout)
+    real(c_double), intent(out) :: values(n,nout)
     integer(c_int64_t) :: first, i
-    integer :: site, degree, term
-    real(c_double) :: delta(3), axis_power(3,0:5), radius, angular
+    integer :: site, rank, term, output
+    real(c_double) :: delta(3), axis(3,0:5), radius, angular, sums(0:5)
 
-    !$omp parallel do schedule(static) if(n > tile_size) private(i,site,degree,term,delta,axis_power,radius,angular)
+    ! Each thread owns complete vertices. Reuse geometry and powers across ranks.
+    !$omp parallel do schedule(static) if(n > tile_size) private(i,site,rank,term,output,delta,axis,radius,angular,sums)
     do first = 1, n, int(tile_size,c_int64_t)
-        do site = 1, nsites
-            do i = first, min(first + tile_size - 1, n)
+        do i = first, min(first + tile_size - 1, n)
+            sums = 0
+            axis(:,0) = 1
+            do site = 1, ns
                 delta = points(:,i) - centers(:,site)
                 radius = norm2(delta)
-                axis_power(:,0) = 1
-                if (rank > 0) axis_power(:,1) = delta / radius
-                do degree = 2, rank
-                    axis_power(:,degree) = axis_power(:,degree-1) * axis_power(:,1)
+                if (highest > 0) axis(:,1) = delta / radius
+                do rank = 2, highest
+                    axis(:,rank) = axis(:,rank-1) * axis(:,1)
                 end do
-                angular = 0
-                do term = 1, nterms
-                    angular = angular + coeffs(term,site) * axis_power(1,powers(1,term)) &
-                        * axis_power(2,powers(2,term)) * axis_power(3,powers(3,term))
+
+                ! Different atoms can supply different sets of ranks.
+                do rank = 0, highest
+                    if (active(rank,site) == 0) cycle
+                    angular = 0
+                    do term = offsets(rank)+1, offsets(rank+1)
+                        angular = angular + coeffs(term,site) * axis(1,powers(1,term)) &
+                            * axis(2,powers(2,term)) * axis(3,powers(3,term))
+                    end do
+                    sums(rank) = sums(rank) + angular / radius**(rank+1)
                 end do
-                values(i) = values(i) + angular / radius**(rank+1)
+            end do
+
+            ! Only materialize the cumulative maps requested by the caller.
+            do rank = 1, highest
+                sums(rank) = sums(rank) + sums(rank-1)
+            end do
+            do output = 1, nout
+                values(i,output) = sums(cutoffs(output))
             end do
         end do
     end do
     !$omp end parallel do
-end subroutine dmp_rank
+end subroutine dmp_ranks
 
 module dmp_moments
     use iso_c_binding, only: c_int, c_double

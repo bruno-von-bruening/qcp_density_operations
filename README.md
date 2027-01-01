@@ -79,8 +79,9 @@ The YAML equivalents are `job_execution.tile_size`, `hardware.threads`, and
 
 To share the mesh and evaluate cumulative cutoffs together, run
 `qcp_dens -c series.yml --execute` with the following settings. Each item
-includes ranks zero through `max_rank`. The Fortran worker evaluates each
-rank once per source and expansion center. It numbers the outputs in input
+includes ranks zero through `max_rank`. The Fortran worker evaluates all selected
+ranks in one traversal per source and expansion center. It shares distances
+and Cartesian powers and allocates one vector per requested cutoff. It numbers the outputs in input
 order, starting at zero. Use `--no-store-map` for statistics alone.
 
 ```yaml

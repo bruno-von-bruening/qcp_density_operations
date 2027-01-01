@@ -7,10 +7,10 @@ from qcp_objects.objects.properties import DistributedMultipoleMoments, read_mom
 from qcp_density_operations.calc_esp.dmp import multipole_map
 
 
-def test_cumulative_cutoffs_share_each_rank_kernel(monkeypatch):
+def test_cumulative_cutoffs_use_one_kernel_call(monkeypatch):
     from qcp_density_operations.calc_esp import dmp
 
-    # The original single-map path provides a separate reference for each cutoff.
+    # Check each cumulative snapshot against its individual cutoff.
     rng = np.random.default_rng(42)
     site = {read_mom_file.tag_to_rank[r]: rng.normal(size=2*r + 1).tolist() for r in range(6)}
     moments = DistributedMultipoleMoments(atom_types=[8], length_units="BOHR",
@@ -28,7 +28,7 @@ def test_cumulative_cutoffs_share_each_rank_kernel(monkeypatch):
     # Consume the generator fully before checking that snapshots stayed independent.
     monkeypatch.setattr(dmp, "_rank_kernel", lambda: counted)
     maps = dict(dmp.cumulative_maps(moments, mesh, [5, 0, 1, 4, 3, 2], 8))
-    assert calls == list(range(6))
+    assert calls == [5]
     for rank, reference in enumerate(expected):
         np.testing.assert_array_equal(maps[rank].scalars, reference.scalars)
 
@@ -81,4 +81,22 @@ def test_fortran_matches_qcp_objects_at_every_vertex(ranks):
     for tile_size in (1, 8, 8192):
         mapped = multipole_map(moments, mesh, ranks, tile_size)
         np.testing.assert_array_equal(mapped.vertices, expected.vertices)
+        np.testing.assert_allclose(mapped.scalars, expected.scalars, rtol=2e-12, atol=2e-10)
+
+
+def test_sparse_cumulative_outputs_match_reference():
+    from qcp_density_operations.calc_esp.dmp import cumulative_maps
+
+    # Mix per-site ranks and request only some of the available cutoffs.
+    rng = np.random.default_rng(92)
+    sites = [{read_mom_file.tag_to_rank[r]: rng.normal(size=2*r + 1).tolist() for r in available}
+             for available in ((0, 2, 4), (0, 1, 3, 5), (1, 2, 3, 4, 5))]
+    moments = DistributedMultipoleMoments(atom_types=[6, 8, 1], length_units="BOHR",
+                                          atom_coordinates=rng.normal(size=(3, 3)), spherical_moments=sites)
+    mesh = TriangulatedSurface(vertices=rng.normal(size=(43, 3)) + 4,
+                               faces=[[0, i, i+1] for i in range(1, 42)], length_units="BOHR")
+    maps = dict(cumulative_maps(moments, mesh, [5, 0, 3, 3], 7))
+    assert list(maps) == [0, 3, 5]
+    for cutoff, mapped in maps.items():
+        expected, _ = moments.eval_on_grid(mesh, ranks=f"max{cutoff}")
         np.testing.assert_allclose(mapped.scalars, expected.scalars, rtol=2e-12, atol=2e-10)

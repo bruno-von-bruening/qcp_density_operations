@@ -12,17 +12,18 @@ from .driver import get_fortran_lib
 
 @lru_cache(maxsize=1)
 def _rank_kernel():
-    kernel = ctypes.CDLL(get_fortran_lib()).dmp_rank
+    kernel = ctypes.CDLL(get_fortran_lib()).dmp_ranks
     doubles = np.ctypeslib.ndpointer(dtype=np.float64, flags=("C_CONTIGUOUS", "ALIGNED"))
     integers = np.ctypeslib.ndpointer(dtype=np.int32, flags=("C_CONTIGUOUS", "ALIGNED"))
     count = ctypes.c_int
-    kernel.argtypes = [ctypes.c_int64, doubles, count, doubles, count, count, integers, doubles, count, doubles]
+    kernel.argtypes = [ctypes.c_int64, doubles, count, doubles, count, count, integers,
+                       integers, doubles, integers, count, count, integers, doubles]
     kernel.restype = None
     return kernel
 
 
 def _rank_sums(moments, grid, ranks, tile_size, cutoffs=None):
-    """Snapshot requested cutoffs while the shared buffer stays in atomic units."""
+    """Evaluate single or cumulative cutoffs together in atomic units."""
     if not 1 <= tile_size <= np.iinfo(np.int32).max:
         raise ValueError("tile_size must fit a positive 32-bit integer")
     sites_by_rank, _ = moments.which_ranks_evaluate(ranks=ranks)
@@ -32,30 +33,44 @@ def _rank_sums(moments, grid, ranks, tile_size, cutoffs=None):
     centers = moments.atom_coordinates * conversion_factor(moments.length_units, Unit.BOHR)
     if points.ndim != 2 or points.shape[1] != 3 or centers.shape != (len(moments.atom_types), 3):
         raise ValueError("Expected three Cartesian coordinates per vertex and multipole site")
-    values = np.zeros(len(points))
+    # Pack contiguous rank blocks with zero-length gaps for sparse requests.
+    highest = max(sites_by_rank)
+    if min(sites_by_rank) < 0 or highest > 5:
+        raise ValueError("Fortran multipole ranks must be in 0..5")
+    outputs = [highest] if cutoffs is None else sorted(set(cutoffs).intersection(sites_by_rank))
+    if not outputs:
+        return
+    offsets, powers, coefficients, active = _pack_ranks(moments, sites_by_rank, highest)
+
+    # A single map only allocates one output vector, even for a rank-five calculation.
+    values = np.empty((len(outputs), len(points)))
+    _rank_kernel()(len(points), points, len(centers), np.ascontiguousarray(centers, dtype=float),
+                   highest, len(powers), offsets, powers, coefficients, active, tile_size,
+                   len(outputs), np.asarray(outputs, dtype=np.int32), values)
+    values *= conversion_factor(Unit.HARTREE, Unit.KJ_MOL)
+    for rank, snapshot in zip(outputs, values, strict=True):
+        yield rank, grid.provide_scalars(snapshot, energy_units="kJ/mol")
+
+
+def _pack_ranks(moments, sites_by_rank, highest):
+    # The offsets delimit each rank's Cartesian powers and corresponding coefficients.
+    labels = [DEFAULT_ORDERING.labels(r) if r in sites_by_rank else () for r in range(highest + 1)]
+    offsets = np.cumsum([0] + [len(block) for block in labels], dtype=np.int32)
+    powers = np.array([[label.count(axis) for axis in "xyz"] for block in labels for label in block],
+                      dtype=np.int32)
+    coefficients = np.zeros((len(moments.atom_types), len(powers)))
+    active = np.zeros((len(coefficients), highest + 1), dtype=np.int32)
+
+    # A packed Cartesian component contributes once per permutation of its axes.
     spherical = moments.spherical_moments
     for rank, sites in sites_by_rank.items():
-        if not 0 <= rank <= 5:
-            raise ValueError(f"Unsupported Fortran multipole rank {rank}")
-        labels = DEFAULT_ORDERING.labels(rank)
-        powers = np.array([[label.count(axis) for axis in "xyz"] for label in labels], dtype=np.int32)
         tag = moments.tag_to_rank[rank]
         components = np.asarray([spherical[site][tag] for site in sites])
         cartesian = convert_multipoles.spherical_to_cartesian(rank, components.T)
-        # A packed Cartesian component contributes once for each permutation of its axes.
         weights = get_cartesian_degeneracies(rank).diagonal()
-        coefficients = np.ascontiguousarray(cartesian.T * weights, dtype=np.float64)
-        origins = np.ascontiguousarray(centers[sites], dtype=np.float64)
-        _rank_kernel()(len(points), points, len(sites), origins, rank, len(powers), powers,
-                       coefficients, tile_size, values)
-        if cutoffs is not None and rank in cutoffs:
-            snapshot = values * conversion_factor(Unit.HARTREE, Unit.KJ_MOL)
-            yield rank, grid.provide_scalars(snapshot, energy_units="kJ/mol")
-
-    # A single map only needs the final sum, including for sparse rank selections.
-    if cutoffs is None:
-        values *= conversion_factor(Unit.HARTREE, Unit.KJ_MOL)
-        yield rank, grid.provide_scalars(values, energy_units="kJ/mol")
+        coefficients[sites, offsets[rank]:offsets[rank+1]] = cartesian.T * weights
+        active[sites, rank] = 1
+    return offsets, powers, coefficients, active
 
 
 def multipole_map(moments, grid, ranks, tile_size):
