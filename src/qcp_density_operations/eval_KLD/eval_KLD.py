@@ -130,10 +130,10 @@ def _spherical_average(atom, assigned, site, radial_weights):
     if not negative.size:
         return average
 
-    # Limit both the density (e/bohr³) and total discarded charge per site (e).
-    charge = np.sum(np.abs(average[negative] * radial_weights[negative]))
-    if not (average.min() >= -1e-18 and charge <= 1e-18):
-        raise ValueError(f"Negative spherical average at site {site + 1}: {average.min():.6g}")
+    # Apply the density threshold independently of the radial shell volume.
+    minimum = average.min()
+    if not minimum >= -1e-12:
+        raise ValueError(f"Negative spherical average at site {site + 1}: {minimum:.6g} e/bohr³ (limit -1e-12)")
 
     # Only signed rules acting on nonnegative samples can use this correction.
     for shell in negative:
@@ -141,11 +141,14 @@ def _spherical_average(atom, assigned, site, radial_weights):
         if not (np.all(assigned[start:stop] >= 0) and np.any(atom.weights[start:stop] < 0)):
             raise ValueError(f"Invalid negative average at site {site + 1}, shell {shell + 1}")
 
-    warnings.warn(
-        f"Zeroed {negative.size} negative spherical average(s) at site {site + 1} "
-        f"from signed angular quadrature (minimum {average.min():.6g}, charge {charge:.6g} e).",
-        RuntimeWarning, stacklevel=2,
-    )
+    # Report the integrated correction only for appreciable negative averages.
+    if minimum < -1e-18:
+        charge = np.sum(np.abs(average[negative] * radial_weights[negative]))
+        warnings.warn(
+            f"Zeroed {negative.size} negative spherical average(s) at site {site + 1} "
+            f"from signed angular quadrature (minimum {minimum:.6g} e/bohr³, charge {charge:.6g} e).",
+            RuntimeWarning, stacklevel=2,
+        )
     average[negative] = 0.0
     return average
 

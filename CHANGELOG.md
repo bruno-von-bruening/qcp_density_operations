@@ -1,3 +1,9 @@
+# v0.6.4 (unreleased)
+
+- Clip negative radial KLD averages down to -1e-12 electrons per cubic bohr
+  from signed angular weights on nonnegative samples. Warn and report the
+  corrected charge only when the negative magnitude exceeds 1e-18.
+
 # v0.6.3
 
 - Correct negligible negative spherical averages in radial KLD when signed angular

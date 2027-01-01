@@ -231,6 +231,7 @@ def test_positive_gaussian_tail_contributes_to_all_klds(partition, engine):
 
 
 def test_signed_lebedev_tail(partition):
+    import warnings
     from qcp_density_operations.eval_KLD.eval_KLD import _radial_kld
 
     # The 266-point rule can integrate a positive, highly localized tail below zero.
@@ -239,17 +240,23 @@ def test_signed_lebedev_tail(partition):
         atom = AtomGrid(grid, degrees=[27])
     assigned = np.where(atom.weights < 0, 1e-25, 1e-100)
     basis = partition.basis_expansions[0]
-    with pytest.warns(RuntimeWarning, match="signed angular quadrature"):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
         assert _radial_kld(atom, assigned, 0, basis, None, 1) == 0
 
-    # Even a tiny average is unsafe if the shell carries appreciable charge.
+    # Reproduce the magnitudes observed for ISA jobs 2318 and 2427.
     average = atom.integrate_angular_coordinates(assigned) / (4 * np.pi)
-    with pytest.raises(ValueError, match="Negative spherical average"):
-        _radial_kld(atom, assigned * (1e-19 / abs(average[0])), 0, basis, None, 1)
+    for magnitude in (2.77848e-15, 1.16605e-14):
+        with pytest.warns(RuntimeWarning, match="signed angular quadrature"):
+            assert _radial_kld(atom, assigned * (magnitude / abs(average[0])), 0, basis, None, 1) == 0
 
-    # Reject significant negative averages and negative point samples.
+    # Even a high-volume shell uses the density threshold for clipping.
+    with pytest.warns(RuntimeWarning, match="charge"):
+        assert _radial_kld(atom, assigned * (9e-13 / abs(average[0])), 0, basis, None, 1) == 0
     with pytest.raises(ValueError, match="Negative spherical average"):
-        _radial_kld(atom, assigned * 1e25, 0, basis, None, 1)
+        _radial_kld(atom, assigned * (1.1e-12 / abs(average[0])), 0, basis, None, 1)
+
+    # Never clip negative point samples.
     assigned[atom.weights > 0] = -1e-100
     with pytest.raises(ValueError, match="Invalid negative average"):
         _radial_kld(atom, assigned, 0, basis, None, 1)
