@@ -23,6 +23,10 @@ def _library():
     lib.kld_gaussian_tile.restype = ctypes.c_int
     lib.dmp_gaussian_tile.argtypes = gaussian_inputs + [ctypes.c_int, ctypes.c_int, integers, array]
     lib.dmp_gaussian_tile.restype = ctypes.c_int
+    lib.dmp_radial_tile.argtypes = [ctypes.c_int] * 4 + [
+        array, array, integers, array, array, array, array, ctypes.c_int, ctypes.c_int, integers, array,
+    ]
+    lib.dmp_radial_tile.restype = None
     return lib
 
 

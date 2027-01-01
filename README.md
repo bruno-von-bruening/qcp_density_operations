@@ -360,13 +360,17 @@ New DMP jobs default to `job_execution.engine: fortran`. Rebuild the worker
 to use the shared KLD and DMP Gaussian evaluator. It supports signed BS-ISA
 coefficients as long as each site's resulting shape is nonnegative. It
 accumulates all requested Cartesian moments in one pass over each tile.
-Choose the thread count with `--threads` or `hardware.threads`. For tabulated
-or nonquadratic fits the worker reports that it is using Python instead.
+For tabulated ISA fits, the worker constructs each cubic spline once on its
+original radial grid and evaluates it in the threaded moment integration.
+Choose the thread count with `--threads` or `hardware.threads`. Other fits
+outside the native kernels use Python.
 To select the reference implementation explicitly, set
 `job_execution.engine: python` or pass `--engine python`.
 
 The worker integrates the partitioned electron density and adds each nuclear
-charge to its site's monopole. `RESULTS_DMP.json` contains stage timings in
+charge to its site's monopole. `RESULTS_DMP.json` reports the sum as `charge`
+and its signed difference from the FCHK molecular charge as `charge_error`,
+both in elementary charge units. It also contains stage timings in
 seconds and a `distribution` with full symmetric Cartesian Stone moments in
 atomic units, including traces. `--tile-size` bounds the number of grid points
 assigned to all sites at once. The density evaluator has its own

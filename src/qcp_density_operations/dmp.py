@@ -1,7 +1,7 @@
 """Distributed Cartesian moments from a stockholder partition on a molecular grid."""
 import json
 import os
-from math import comb
+from math import comb, fsum
 from pathlib import Path
 from typing import Literal
 
@@ -23,7 +23,7 @@ class DMPTargets(BaseModel):
 
 
 class DMPExecution(EngineConfig[Literal["fortran", "python"]]):
-    """Use tiled Fortran for Gaussian fits or select the Python reference integration."""
+    """Use tiled Fortran for Gaussian and sampled ISA fits or select the Python reference integration."""
 
 
 class DMPJob(MolecularDensityController):
@@ -42,19 +42,48 @@ def add_arguments(parser, input_path):
     parser.add_argument("--max-rank", dest="job_targets.max_rank", type=int)
 
 
+def _moment_powers(max_rank, order):
+    # Generate powers once from the same labels as the Python reference.
+    labels = [label for rank in range(max_rank + 1) for label in order.labels(rank)]
+    return np.array([[label.count(axis) for axis in "xyz"] for label in labels], dtype=np.int32)
+
+
 def _integrate_gaussians(primitive, fit, grid, density, max_rank, order, tile_size, threads):
     from .eval_KLD.kernel import moment_tile
 
-    # Generate powers once from the same labels as the Python reference.
-    labels = [label for rank in range(max_rank + 1) for label in order.labels(rank)]
-    powers = np.array([[label.count(axis) for axis in "xyz"] for label in labels], dtype=np.int32)
-    if threads is None:
-        threads = int(os.environ.get("OMP_NUM_THREADS", "1").split(",")[0])
+    powers = _moment_powers(max_rank, order)
 
     # The native routine retains only a thread-local moment tensor and per-point fractions.
     for start in range(0, grid.size, tile_size):
         tile = slice(start, start + tile_size)
         primitive -= moment_tile(grid.points[tile], density[tile], grid.weights[tile], fit, powers, threads)
+
+
+def _integrate_radial(primitive, part, centers, grid, density, max_rank, order, tile_size, threads):
+    from scipy.interpolate import CubicSpline
+    from .eval_KLD.kernel import _library
+
+    # Build SciPy's interpolants once per fit, including uneven site meshes.
+    sites = part.basis_expansions
+    if np.shape(centers) != (len(sites), 3) or not sites:
+        raise ValueError("Expected one Cartesian center per sampled ISA profile")
+    splines = [CubicSpline(site.radial_points, site.density) for site in sites]
+    offsets = np.cumsum([0] + [len(s.x) for s in splines], dtype=np.int32)
+    knots = np.concatenate([s.x for s in splines])
+    coeff = np.ascontiguousarray(np.concatenate([s.c.T for s in splines]))
+    centers = np.ascontiguousarray(centers, dtype=float)
+    powers = _moment_powers(max_rank, order)
+
+    # Each thread keeps one fraction per site and a private moment tensor.
+    moments = np.empty_like(primitive)
+    kernel = _library().dmp_radial_tile
+    for start in range(0, grid.size, tile_size):
+        tile = slice(start, start + tile_size)
+        points, rho, weights = (np.ascontiguousarray(v[tile], dtype=float)
+                                for v in (grid.points, density, grid.weights))
+        kernel(len(points), len(sites), len(knots), min(threads, len(points)),
+               points, centers, offsets, knots, coeff, rho, weights, max_rank, len(powers), powers, moments)
+        primitive -= moments
 
 
 def _integrate_python(primitive, part, centers, grid, density, max_rank, order, tile_size):
@@ -79,6 +108,7 @@ def integrate(part, molecule, grid, density, *, max_rank, tile_size, engine="for
     from qcp_objects.convention.multipolar_ordering import CartesianComponentOrder
     from qcp_objects.file_readers.camcasp_reader import read_mom_file
     from qcp_objects.objects.properties import DistributedMultipoleMoments
+    from qcp_objects.objects.isa import ISAStockholder, RadialDensity
     from .eval_KLD.gaussian_fit import GaussianFit
 
     # Validate direct calls before allocating the moment array.
@@ -99,13 +129,25 @@ def integrate(part, molecule, grid, density, *, max_rank, tile_size, engine="for
     primitive = np.zeros((len(centers), comb(max_rank + 3, 3)))
     primitive[:, 0] = molecule.atcorenums
 
+    # Validate buffers before passing any raw array addresses to Fortran.
+    if engine == "fortran":
+        if threads is None:
+            threads = int(os.environ.get("OMP_NUM_THREADS", "1").split(",")[0])
+        if threads < 1:
+            raise ValueError("Expected a positive thread count")
+        if grid.points.shape != (grid.size, 3) or grid.weights.shape != (grid.size,):
+            raise ValueError("Expected Cartesian grid points and scalar weights")
+
     # Both engines use the same component ordering and normalization.
     fit = GaussianFit.from_partition(part) if engine == "fortran" else None
     if fit is not None and fit.quadratic is not None:
         _integrate_gaussians(primitive, fit, grid, density, max_rank, order, tile_size, threads)
+    elif (engine == "fortran" and type(part) is ISAStockholder
+          and all(type(site) is RadialDensity for site in part.basis_expansions)):
+        _integrate_radial(primitive, part, centers, grid, density, max_rank, order, tile_size, threads)
     else:
         if engine == "fortran":
-            print("Using Python DMP integration for a fit outside the quadratic Gaussian kernel.")
+            print("Using Python DMP integration for a fit outside the native kernels.")
         _integrate_python(primitive, part, centers, grid, density, max_rank, order, tile_size)
 
     # Stone's factor (2k-1)!! / k! scales each symmetric rank without removing traces.
@@ -164,6 +206,10 @@ def execute(config):
                                  threads=config.hardware.threads)
     # Keep only the portable distribution fields consumed by qcp_objects readers.
     data = distribution.model_dump(mode="json", exclude={"tag_to_rank", "input_file", "output_file"})
-    result = {"distribution": data, "timings": wall_seconds(tracker)}
+    # Report the signed monopole residual in electrons without changing the moments.
+    charge = fsum(site["mon"][0] for site in distribution.cartesian_moments)
+    result = {"distribution": data, "timings": wall_seconds(tracker), "charge": charge}
+    if molecule.charge is not None:
+        result["charge_error"] = charge - float(molecule.charge)
     output.write_text(json.dumps(result, allow_nan=False) + "\n", encoding="utf-8")
     print(f"Wrote distributed multipoles to {output}")

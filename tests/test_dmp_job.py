@@ -52,6 +52,8 @@ def test_water_moments_and_density_replay(tmp_path, monkeypatch):
     assert Path("results_supp/DMP_resources.yml").is_file()
     sites = DistributedMultipoleMoments(**result["distribution"])
     assert sites.atom_types == ["O", "H", "H"]
+    assert result["charge"] == pytest.approx(sum(site["mon"][0] for site in sites.cartesian_moments))
+    assert result["charge_error"] == pytest.approx(result["charge"])  # neutral water
     oxygen = sites.cartesian_moments[0]
     assert [len(block) for block in oxygen.values()] == [1, 3, 6, 10, 15, 21]
     # Reference from the original independent integration on this water grid.
@@ -141,3 +143,36 @@ def test_nonquadratic_moments_fall_back_to_python(monkeypatch, capsys):
     result = dmp.integrate(*pair, grid, np.ones(1), max_rank=0, tile_size=1)
     assert "Python DMP" in capsys.readouterr().out
     assert [s["mon"][0] for s in result.cartesian_moments] == pytest.approx([0.5, 0.5])
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+@pytest.mark.parametrize("rank", [0, 5])
+def test_sampled_isa_moments(rank, threads, monkeypatch):
+    from qcp_objects.objects.isa import ISAStockholder, RadialDensity
+
+    # Distinct meshes include a two-knot fit and a spline with negative overshoot.
+    centers = np.array([[0., 0., 0.], [1., 0., 0.]])
+    profiles = [
+        RadialDensity(radial_points=[0.1, 2.], radial_weights=[1., 1.], density=[2., 0.1]),
+        RadialDensity(radial_points=[0., 0.5, 1., 3., 4.], radial_weights=[1.] * 5,
+                      density=[2., 0.1, 0.01, 0.001, 0.0001]),
+    ]
+    part = ISAStockholder(centers=centers, atom_types=["H", "H"], basis_expansions=profiles)
+    molecule = SimpleNamespace(atcoords=centers, atcorenums=np.ones(2))
+
+    # Include the inner clamp, both last knots, the outer tail and signed weights.
+    rng = np.random.default_rng(42)
+    points = rng.normal(size=(203, 3))
+    points[:5] = [[0, 0, 0], [1, 0, 0], [2, 0, 0], [5, 0, 0], [6, 0, 0]]
+    grid = Grid(points, rng.uniform(-0.2, 1., len(points)))
+    rho = rng.random(len(points))
+    rho[6::7] = 0.
+    args = part, molecule, grid, rho
+    expected = dmp.integrate(*args, max_rank=rank, tile_size=53, engine="python")
+
+    # Require the threaded native path and compare every Cartesian component.
+    monkeypatch.setattr(dmp, "_integrate_python", lambda *args: pytest.fail("Unexpected fallback"))
+    result = dmp.integrate(*args, max_rank=rank, tile_size=47, threads=threads)
+    for actual, reference in zip(result.cartesian_moments, expected.cartesian_moments, strict=True):
+        for tag in reference:
+            np.testing.assert_allclose(actual[tag], reference[tag], atol=1e-10, rtol=1e-12)
